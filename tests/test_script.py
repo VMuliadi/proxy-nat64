@@ -11,6 +11,9 @@ SYSTEMCTL = '''#!/bin/sh
 echo "systemctl $*" >> "$STUBLOG"
 case "$*" in *"restart bad.service"*) exit 1 ;; esac
 '''
+CURL = '''#!/bin/sh
+printf 000
+'''
 JOURNALCTL = '''#!/bin/sh
 [ -z "${STUB_JOURNAL:-}" ] || cat "$STUB_JOURNAL"
 '''
@@ -24,7 +27,7 @@ class Sandbox(unittest.TestCase):
         self.home = self.tmp / "home"
         (self.home / ".config").mkdir(parents=True)
         (self.tmp / "stub").mkdir()
-        for name, body in (("systemctl", SYSTEMCTL), ("journalctl", JOURNALCTL)):
+        for name, body in (("systemctl", SYSTEMCTL), ("journalctl", JOURNALCTL), ("curl", CURL)):
             path = self.tmp / "stub" / name
             path.write_text(body)
             path.chmod(0o755)
