@@ -31,7 +31,7 @@ import sys
 import time
 from urllib.parse import quote, urlsplit
 
-VERSION = "0.6.0"
+VERSION = "0.6.1"
 
 REJECT_LOG_INTERVAL = 60  # log a rejected client at most once per this many s
 NAT64_MAX_ADDRS = 2       # IPv4 addresses per host to try through NAT64
@@ -511,11 +511,18 @@ def parse_forward(head):
     return host, port, b"\r\n".join(out) + b"\r\n\r\n", f"{method} http://{host}:{port}"
 
 def parse_connect(target):
-    """CONNECT target "host:port" or "[v6]:port" -> (host, port). Raises ValueError."""
-    m = re.fullmatch(r"(\[[0-9A-Fa-f:.]+\]|[^\[\]:/\s]+):([0-9]{1,5})", target)
+    """CONNECT target "host:port" or "[v6]:port" -> (host, port). Raises ValueError.
+
+    Some clients leave out the brackets (2001:db8::1:443). That is accepted when
+    everything before the last colon is an IPv6 address."""
+    m = re.fullmatch(r"(\[[0-9A-Fa-f:.]+\]|[^\[\]:/\s]+|[0-9A-Fa-f.]*:[0-9A-Fa-f:.]*):([0-9]{1,5})",
+                     target)
     if not m or not 0 < int(m.group(2)) < 65536:
         raise ValueError("bad CONNECT target")
-    return m.group(1).strip("[]"), int(m.group(2))
+    host = m.group(1)
+    if ":" in host and not host.startswith("["):
+        ipaddress.IPv6Address(host)              # raises ValueError if it is not one
+    return host.strip("[]"), int(m.group(2))
 
 def keepalive(w):
     s = w.get_extra_info("socket")
@@ -703,6 +710,7 @@ async def read_http(ip, first, cr, info):
         raise Refuse("health", local_answer(line[1]), None)    # not counted, not logged
     try:
         if tunnel:
+            info["target"] = printable(line[1])      # shown in the log even if refused
             host, port = parse_connect(line[1])
             info.update(host=printable(host), port=port)
             return host, port, printable(line[1]), None, who
@@ -846,6 +854,8 @@ async def session(cr, cw, ip):
             elif result.startswith("502"):
                 _stats["failed"] += 1
             duration = time.monotonic() - t0
+            if target == "?":
+                target = info.get("target", "?")
             log(f"{ip} {target} {fam} tx={counts[0]} rx={counts[1]} "
                 f"{duration:.1f}s{who} {result}")
             record(ip, outcome, route="none" if fam == "-" else fam, sent=counts[0],

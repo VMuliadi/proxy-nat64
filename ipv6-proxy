@@ -38,7 +38,7 @@ if [ "${1:-}" = --system ]; then
   fi
 fi
 
-VERSION=0.6.0
+VERSION=0.6.1
 if [ -n "$SYSTEM" ]; then
   CONFDIR="$ROOT/etc"
 else

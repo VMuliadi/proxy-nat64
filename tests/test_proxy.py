@@ -82,6 +82,17 @@ class Units(unittest.TestCase):
         prefix = P.ipaddress.ip_network("2001:67c:2960:6464::/96")
         self.assertEqual(P.nat64_addr(prefix, "140.82.112.3"), "2001:67c:2960:6464::8c52:7003")
 
+    def test_parse_connect(self):
+        for target, expected in (
+                ("example.com:443", ("example.com", 443)),
+                ("[2001:db8::a]:443", ("2001:db8::a", 443)),
+                ("2001:db8::a:443", ("2001:db8::a", 443)),      # no brackets
+                ("64:ff9b::b81b:7b70:443", ("64:ff9b::b81b:7b70", 443))):
+            self.assertEqual(P.parse_connect(target), expected)
+        for target in ("a:b:443", ":443", "[::1]", "2001:db8::a", "1:2:443"):
+            with self.subTest(target=target), self.assertRaises(ValueError):
+                P.parse_connect(target)
+
     def test_parse_forward(self):
         host, port, head, _ = P.parse_forward(b"GET http://[2001:db8::1]:81/p HTTP/1.1\r\n\r\n")
         self.assertEqual((host, port), ("2001:db8::1", 81))

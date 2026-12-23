@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.1
+
+- Fix, broken since 0.2.0: `CONNECT` to an IPv6 address written without brackets got `400`.
+- A refused `CONNECT` target is shown in the log line again.
+
 ## 0.6.0
 
 - JSON log file (`LOG_FILE`), a new file each day, `LOG_KEEP_DAYS`.

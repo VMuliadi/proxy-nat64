@@ -15,7 +15,7 @@ Covers every gap found in the project review. Authentication is included as an o
 | 6.3 License name | Unchanged, no change requested |
 | 6.4 Serena config | Not done, needs the owner's approval |
 | 7 Client whitelist and blacklist | Not started |
-| 8 Log file and metrics | Not started, design approved |
+| 8 Log file and metrics | Done, 0.6.0, live on this machine. No Prometheus server has scraped it yet. 0.6.1 fixes a parsing fault found by the new log. |
 
 Phases are in working order: each one depends on the phases before it. Sizes are rough: S is under an hour, M is a few hours, L is a day or more.
 
@@ -142,7 +142,7 @@ Limits to document:
 
 ## Phase 8: Log file and metrics
 
-Not started. Design, approved on 2026-12-23: [log file and metrics](superpowers/specs/2026-12-23-log-file-and-metrics-design.md). The design has the field list, the result table and the metric names.
+Done on 2026-12-23. Design, approved on 2026-12-23: [log file and metrics](superpowers/specs/2026-12-23-log-file-and-metrics-design.md). The design has the field list, the result table and the metric names.
 
 Tasks are in working order. Phase 7 is independent: either phase can go first.
 
