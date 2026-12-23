@@ -1,0 +1,6 @@
+[Unit]
+Description=ipv6-proxy auto-revert check (turns the workaround off once IPv4 is back)
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/ipv6-proxy watch

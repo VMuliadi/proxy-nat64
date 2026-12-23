@@ -1,0 +1,17 @@
+[Unit]
+Description=IPv6-first HTTP proxy (IPv4 WAN outage workaround)
+
+[Service]
+# Settings (PROXY_BIND, ALLOWED_CLIENTS, ...): see ipv6-proxy.conf.example
+EnvironmentFile=-%E/ipv6-proxy.conf
+ExecStart=/usr/bin/env python3 %h/.local/bin/ipv6-connect-proxy.py
+Restart=always
+RestartSec=3
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+[Install]
+WantedBy=default.target

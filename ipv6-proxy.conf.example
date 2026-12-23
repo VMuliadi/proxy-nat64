@@ -1,0 +1,49 @@
+# ipv6-proxy settings. Copy to ~/.config/ipv6-proxy.conf.
+# Read by both systemd and bash: use NAME=value or NAME="value with spaces",
+# without variables, command substitution or trailing comments.
+# Every setting is optional. Commented lines show the defaults.
+
+# --- Proxy ---
+
+# IPv4 listen address. 'ipv6-proxy lan-on' and 'lan-off' change this line.
+PROXY_BIND=127.0.0.1
+#PROXY_PORT=18118
+
+# Networks that may use the proxy. There is no other authentication.
+#ALLOWED_CLIENTS=127.0.0.0/8,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,100.64.0.0/10
+
+# Private networks that clients may reach through the proxy. Default: none.
+#ALLOWED_DESTINATIONS=
+
+# NAT64 gateways (/96), tried in order for IPv4-only sites while IPv4 is down.
+# The defaults are run by third parties. Set to empty to disable NAT64.
+#NAT64_PREFIXES=2001:67c:2960:6464::/96,2a01:4f9:c010:3f02:64::/96
+
+# Timeouts in seconds
+#DIAL_TIMEOUT=10
+#V4_TIMEOUT=3
+#V4_DOWN_TTL=60
+#NAT64_TIMEOUT=5
+#NAT64_DOWN_TTL=60
+
+# --- Control script ---
+
+# systemd user services to route through the proxy, separated by spaces.
+# 'on' and 'off' restart them.
+#PROXY_SERVICES=""
+
+# Extra variables set to the proxy URL in those services, separated by spaces.
+# For programs that ignore HTTPS_PROXY and have their own proxy variable.
+#PROXY_SERVICE_VARS=""
+
+# Destinations that bypass the proxy
+#NO_PROXY_LIST=localhost,127.0.0.1,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,100.64.0.0/10,.local,.lan,.ts.net
+
+# Reachability test. CHECK_URL must be reachable over both IPv4 and IPv6.
+#CHECK_URL=https://www.google.com/
+#CHECK_URL_V4ONLY=https://github.com/
+
+# Auto-revert after this many consecutive checks with IPv4 up
+#WATCH_NEEDED=3
+# Keep the proxy for LAN clients until none was seen for this many hours
+#DRAIN_HOURS=24

@@ -1,0 +1,139 @@
+# ipv6-proxy
+
+IPv6-first HTTP proxy for a Linux host whose IPv4 WAN is down, plus a script that switches it on and off through systemd user units.
+
+Clients that only speak IPv4, or that need IPv4-only sites, connect to the proxy. It dials out over IPv6, falls back to IPv4, and reaches IPv4-only destinations through public NAT64 gateways while IPv4 is down.
+
+## Contents
+
+| File | Purpose |
+| --- | --- |
+| `ipv6-connect-proxy.py` | The proxy. Python 3 standard library only. |
+| `ipv6-proxy` | Bash control script: enable, disable, status, auto-revert, interactive menu. |
+| `ipv6-proxy.conf.example` | All settings with their defaults. |
+| `systemd/ipv6-connect-proxy.service` | User unit that runs the proxy. |
+| `systemd/ipv6-proxy-watch.service`, `.timer` | Auto-revert check, every 5 minutes. |
+
+## How it works
+
+Diagrams and details: [architecture](docs/architecture.md), [sequence diagrams](docs/sequence-diagrams.md). Why this exists: [background](docs/background.md).
+
+For each request the proxy resolves the host and tries, in order:
+
+1. **`v6`**: direct IPv6, 10 s connect timeout.
+2. **`v4`**: direct IPv4, 3 s timeout. After a timeout or unreachable error, IPv4 is skipped for 60 s.
+3. **`nat64`**: for IPv4 addresses that could not be reached directly, each gateway in `NAT64_PREFIXES`, 5 s timeout. A failed gateway is skipped for 60 s.
+
+`https://` uses `CONNECT` tunnels. Plain `http://` requests are forwarded, one request per connection.
+
+Each connection logs one line to stdout with the client, target, route, byte counts, duration and result.
+
+## Requirements
+
+- Linux with systemd user services
+- Python 3.8 or later
+- `bash`, `curl`, and `ss` (iproute2)
+- Working IPv6 connectivity
+
+## Install
+
+```bash
+install -Dm755 ipv6-connect-proxy.py ~/.local/bin/ipv6-connect-proxy.py
+install -Dm755 ipv6-proxy ~/.local/bin/ipv6-proxy
+mkdir -p ~/.config/systemd/user
+install -m644 systemd/* ~/.config/systemd/user/
+cp -n ipv6-proxy.conf.example ~/.config/ipv6-proxy.conf
+systemctl --user daemon-reload
+```
+
+The examples below assume `~/.local/bin` is in your `PATH`.
+
+See [INSTALL.md](INSTALL.md) for LAN access, verification, upgrade, uninstall and troubleshooting.
+
+## Usage
+
+```bash
+ipv6-proxy            # interactive menu in a terminal, otherwise same as 'on'
+ipv6-proxy status
+```
+
+| Command | Effect |
+| --- | --- |
+| `on`, `-e`, `--enable` | Start the proxy and watch timer, set the user-wide proxy variables, and route `PROXY_SERVICES` through the proxy. Restarts those services. |
+| `off [--force]` | Undo `on`. Refuses while IPv4 is still down unless `--force` is given. Restarts the routed services. |
+| `-d`, `--disable` | Same as `off --force`. |
+| `global-on` | Start the proxy and set the user-wide proxy variables. Does not touch services or start the watch timer. |
+| `global-off` | Remove the user-wide proxy variables. The proxy keeps running. |
+| `lan-on` | Listen on `0.0.0.0`, for clients in `ALLOWED_CLIENTS`. |
+| `lan-off` | Listen on `127.0.0.1` only. |
+| `watch` | Run one auto-revert check. Normally run by the timer. |
+| `status` | Show state and test connectivity. |
+| `-i`, `--interactive` | Open the menu. |
+
+Existing shells keep their old environment. To load the proxy variables into one:
+
+```bash
+. ~/.config/ipv6-proxy.env
+```
+
+To test the proxy directly:
+
+```bash
+curl -x http://127.0.0.1:18118 https://www.google.com/ -o /dev/null -w '%{http_code}\n'
+```
+
+### Routing services
+
+To route systemd user services through the proxy, list them in `~/.config/ipv6-proxy.conf` and run `ipv6-proxy on`:
+
+```sh
+PROXY_SERVICES="my-bot sync-agent"
+```
+
+Each service gets a temporary drop-in with the standard proxy variables. `off` removes it. If a program ignores `HTTPS_PROXY` but has its own proxy variable, name that variable in `PROXY_SERVICE_VARS`:
+
+```sh
+PROXY_SERVICE_VARS="MYBOT_PROXY_URL"
+```
+
+### Auto-revert
+
+After 3 consecutive checks with IPv4 up, the watch timer runs `off --force` and writes a report to `~/.local/state/ipv6-proxy/revert.log`. If a non-loopback client used the proxy in the last 24 hours, the proxy stays up until 24 hours pass without one. A manual `off` stops it immediately.
+
+## Configuration
+
+Settings are read from `~/.config/ipv6-proxy.conf`. All are optional. [ipv6-proxy.conf.example](ipv6-proxy.conf.example) lists them with their defaults.
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `PROXY_BIND` | `127.0.0.1` | IPv4 listen address. IPv6 addresses are refused. Set by `lan-on` and `lan-off`. |
+| `PROXY_PORT` | `18118` | Listen port. |
+| `ALLOWED_CLIENTS` | loopback, RFC 1918 ranges, `100.64.0.0/10` | Networks that may use the proxy. |
+| `ALLOWED_DESTINATIONS` | none | Non-global networks that clients may reach through the proxy. |
+| `NAT64_PREFIXES` | two public gateways | Comma-separated `/96` gateways, tried in order. Empty disables NAT64. |
+| `DIAL_TIMEOUT`, `V4_TIMEOUT`, `NAT64_TIMEOUT` | `10`, `3`, `5` | Connect timeouts in seconds. |
+| `V4_DOWN_TTL`, `NAT64_DOWN_TTL` | `60`, `60` | Seconds to skip a failed route. |
+| `PROXY_SERVICES` | none | systemd user services to route through the proxy. |
+| `PROXY_SERVICE_VARS` | none | Extra variables set to the proxy URL in those services. |
+| `NO_PROXY_LIST` | local and private ranges | Destinations that bypass the proxy. |
+| `CHECK_URL` | `https://www.google.com/` | Reachability test. Must work over IPv4 and IPv6. |
+| `CHECK_URL_V4ONLY` | `https://github.com/` | IPv4-only site tested by `status`. |
+| `WATCH_NEEDED` | `3` | Consecutive successful checks before auto-revert. |
+| `DRAIN_HOURS` | `24` | Hours without a LAN client before a draining proxy stops. |
+
+Run `ipv6-proxy on` again after a change. The proxy itself reads its settings from the environment, so it also runs without systemd:
+
+```bash
+PROXY_PORT=8080 python3 ipv6-connect-proxy.py
+```
+
+## Security
+
+- The proxy has no authentication. Access control is the client IP allowlist only.
+- It listens on the local host only until you run `lan-on`.
+- Private, loopback, link-local, CGNAT (`100.64.0.0/10`) and other non-global destinations are refused with `403`, unless listed in `ALLOWED_DESTINATIONS`.
+- The default NAT64 gateways are run by third parties. They can see destination addresses and any unencrypted traffic sent through them. Set `NAT64_PREFIXES` to empty, or to your own gateway, to avoid this.
+
+## License
+
+[MIT](LICENSE)

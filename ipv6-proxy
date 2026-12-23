@@ -1,0 +1,334 @@
+#!/usr/bin/env bash
+# ipv6-proxy: route a user session, and optionally chosen systemd user services,
+# through a local IPv6-first HTTP proxy while the IPv4 WAN is down.
+#
+# No args: interactive menu in a terminal, otherwise same as 'on'.
+#   -i, --interactive  menu
+#   on, -e, --enable   proxy + global env + watch timer + drop-ins for PROXY_SERVICES
+#                      (restarts those services)
+#   off [--force]      undo everything; refuses while IPv4 is still down unless --force
+#   -d, --disable      same as 'off --force'
+#   global-on|global-off   user-global proxy variables only (no service restart)
+#   lan-on|lan-off     proxy listens on 0.0.0.0 (ALLOWED_CLIENTS only) or 127.0.0.1
+#   watch              one auto-revert check (run by ipv6-proxy-watch.timer every 5 min;
+#                      runs 'off --force' after WATCH_NEEDED consecutive checks with IPv4
+#                      up and writes a report). If LAN clients used the proxy in the last
+#                      DRAIN_HOURS, this auto-revert leaves the proxy running for them
+#                      ("draining") and stops it after DRAIN_HOURS without a LAN client.
+#                      A manual 'off' always stops the proxy.
+#   status
+# Settings: ~/.config/ipv6-proxy.conf (see ipv6-proxy.conf.example)
+# Test hooks: WATCH_FAKE_V4=up|down, WATCH_FAKE_LAN=yes|no, WATCH_DRY=1
+set -euo pipefail
+
+CONFDIR="${XDG_CONFIG_HOME:-$HOME/.config}"
+CONFIG="$CONFDIR/ipv6-proxy.conf"
+# shellcheck source=/dev/null
+[ ! -f "$CONFIG" ] || . "$CONFIG"
+
+PROXY_BIND="${PROXY_BIND:-127.0.0.1}"
+PROXY_PORT="${PROXY_PORT:-18118}"
+PROXY_SERVICES="${PROXY_SERVICES:-}"
+PROXY_SERVICE_VARS="${PROXY_SERVICE_VARS:-}"
+NO_PROXY_LIST="${NO_PROXY_LIST:-localhost,127.0.0.1,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,100.64.0.0/10,.local,.lan,.ts.net}"
+CHECK_URL="${CHECK_URL:-https://www.google.com/}"
+CHECK_URL_V4ONLY="${CHECK_URL_V4ONLY:-https://github.com/}"
+WATCH_NEEDED="${WATCH_NEEDED:-3}"
+DRAIN_HOURS="${DRAIN_HOURS:-24}"
+
+UNITDIR="$CONFDIR/systemd/user"
+PROXY_UNIT=ipv6-connect-proxy.service
+WATCH_TIMER=ipv6-proxy-watch.timer
+WATCH_STATE="${XDG_RUNTIME_DIR:-/tmp}/ipv6-proxy-watch.count"
+DRAIN_FLAG="$CONFDIR/ipv6-proxy.draining"   # persistent: survives reboot
+REPORT="${XDG_STATE_HOME:-$HOME/.local/state}/ipv6-proxy/revert.log"
+ENVD="$CONFDIR/environment.d/90-ipv6-proxy.conf"
+SHELL_ENV="$CONFDIR/ipv6-proxy.env"
+PROXY_VARS=(HTTPS_PROXY https_proxy HTTP_PROXY http_proxy NO_PROXY no_proxy NODE_USE_ENV_PROXY)
+
+if [ "$PROXY_BIND" = 0.0.0.0 ]; then PROXY_HOST=127.0.0.1; else PROXY_HOST=$PROXY_BIND; fi
+PROXY_URL="http://$PROXY_HOST:$PROXY_PORT"
+
+# HTTP status of a direct (-4/-6) or proxied (-x URL) request; 000 = unreachable.
+http_code() {
+  local url=$1 code; shift
+  code=$(curl "$@" -sS -m 15 -o /dev/null -w '%{http_code}' "$url" 2>/dev/null || true)
+  echo "${code:-000}"
+}
+
+# Direct IPv4 reachability. --noproxy '*' so a proxy in the environment cannot fake "up".
+ipv4_up() {
+  case "${WATCH_FAKE_V4:-}" in up) return 0 ;; down) return 1 ;; esac
+  [ "$(http_code "$CHECK_URL" --noproxy '*' -4)" != "000" ]
+}
+
+# Any accepted non-loopback client in the proxy log in the last DRAIN_HOURS.
+# If the journal cannot be read, assume yes (do not cut clients off).
+lan_in_use() {
+  case "${WATCH_FAKE_LAN:-}" in yes) return 0 ;; no) return 1 ;; esac
+  local lines n
+  lines=$(journalctl --user -u "$PROXY_UNIT" -o cat --since "-${DRAIN_HOURS}h" 2>/dev/null) || return 0
+  n=$(printf '%s\n' "$lines" | grep -E '^([0-9]+\.){3}[0-9]+ ' | grep -v -e '^127\.' -e ' rejected client$' | wc -l) || true
+  [ "$n" -gt 0 ]
+}
+
+stop_proxy() {
+  systemctl --user disable --now "$WATCH_TIMER" 2>/dev/null || true
+  systemctl --user disable --now "$PROXY_UNIT" 2>/dev/null || true
+  rm -f "$DRAIN_FLAG" "$WATCH_STATE"
+}
+
+check() {
+  echo "check via IPv4:  $(http_code "$CHECK_URL" --noproxy '*' -4)  $CHECK_URL"
+  echo "check via IPv6:  $(http_code "$CHECK_URL" --noproxy '*' -6)  $CHECK_URL"
+  echo "check via proxy: $(http_code "$CHECK_URL" --noproxy '' -x "$PROXY_URL")  $CHECK_URL"
+  echo "IPv4-only site via proxy: $(http_code "$CHECK_URL_V4ONLY" --noproxy '' -x "$PROXY_URL")  $CHECK_URL_V4ONLY"
+}
+
+# The proxy variables, one NAME=value per line.
+proxy_env() {
+  local v
+  for v in HTTPS_PROXY https_proxy HTTP_PROXY http_proxy; do echo "$v=$PROXY_URL"; done
+  for v in NO_PROXY no_proxy; do echo "$v=$NO_PROXY_LIST"; done
+  echo "NODE_USE_ENV_PROXY=1"
+}
+
+# User-global proxy: systemd user manager (new user services), environment.d
+# (future login sessions), and a sourceable file for shells.
+global_on() {
+  local vars
+  mapfile -t vars < <(proxy_env)
+  mkdir -p "$(dirname "$ENVD")"
+  { echo "# TEMPORARY: IPv4 WAN outage. Managed by ipv6-proxy."; proxy_env; } > "$ENVD"
+  proxy_env | sed 's/^/export /' > "$SHELL_ENV"
+  systemctl --user daemon-reload   # re-run the environment.d generator so stale vars drop out
+  systemctl --user set-environment "${vars[@]}"
+  echo "global proxy on: $ENVD, $SHELL_ENV, systemd --user env"
+  echo "shells: run '. $SHELL_ENV' (existing shells/services keep old env until restarted)"
+}
+
+global_off() {
+  rm -f "$ENVD" "$SHELL_ENV"
+  systemctl --user daemon-reload
+  systemctl --user unset-environment "${PROXY_VARS[@]}"
+  echo "global proxy off (existing shells: unset ${PROXY_VARS[*]})"
+}
+
+# Services that currently have our drop-in, one unit name per line.
+routed_services() {
+  local f d
+  for f in "$UNITDIR"/*.service.d/ipv6-proxy.conf; do
+    [ -e "$f" ] || continue
+    d=$(basename "$(dirname "$f")")
+    echo "${d%.d}"
+  done
+}
+
+# PROXY_SERVICES as full unit names, one per line.
+wanted_services() {
+  local s
+  for s in $PROXY_SERVICES; do echo "${s%.service}.service"; done
+}
+
+write_dropin() {
+  local dir="$UNITDIR/$1.d" v
+  mkdir -p "$dir"
+  {
+    echo "# TEMPORARY: IPv4 WAN outage. Managed by ipv6-proxy ('ipv6-proxy off' removes it)."
+    printf '[Unit]\nWants=%s\nAfter=%s\n\n[Service]\n' "$PROXY_UNIT" "$PROXY_UNIT"
+    proxy_env | sed 's/.*/Environment="&"/'
+    for v in $PROXY_SERVICE_VARS; do echo "Environment=\"$v=$PROXY_URL\""; done
+  } > "$dir/ipv6-proxy.conf"
+}
+
+remove_dropins() {
+  local s
+  for s in $(routed_services); do
+    rm -f "$UNITDIR/$s.d/ipv6-proxy.conf"
+    rmdir "$UNITDIR/$s.d" 2>/dev/null || true
+  done
+}
+
+# Restart each named service. A failure is reported but does not stop the others.
+restart_services() {
+  local s rc=0
+  for s in "$@"; do
+    if systemctl --user restart "$s"; then
+      echo "restarted: $s"
+    else
+      echo "could not restart $s; check: journalctl --user -u $s" >&2
+      rc=1
+    fi
+  done
+  return "$rc"
+}
+
+# Set NAME=value in the config file, keeping everything else.
+set_config() {
+  mkdir -p "$CONFDIR"
+  if [ -f "$CONFIG" ] && grep -q "^$1=" "$CONFIG"; then
+    sed -i --follow-symlinks "s|^$1=.*|$1=$2|" "$CONFIG"
+  else
+    printf '%s=%s\n' "$1" "$2" >> "$CONFIG"
+  fi
+}
+
+run() {
+local services
+case "${1:-on}" in
+  on)
+    rm -f "$DRAIN_FLAG"
+    # includes services dropped from PROXY_SERVICES since the last 'on'
+    services=$( { routed_services; wanted_services; } | sort -u)
+    remove_dropins
+    for s in $(wanted_services); do write_dropin "$s"; done
+    systemctl --user daemon-reload
+    systemctl --user enable "$PROXY_UNIT"
+    systemctl --user restart "$PROXY_UNIT"
+    systemctl --user enable --now "$WATCH_TIMER"
+    global_on
+    # shellcheck disable=SC2086
+    restart_services $services
+    ;;
+  global-on)
+    rm -f "$DRAIN_FLAG"
+    systemctl --user enable --now "$PROXY_UNIT"
+    global_on
+    ;;
+  global-off)
+    global_off
+    ;;
+  lan-off)
+    set_config PROXY_BIND 127.0.0.1
+    systemctl --user try-restart "$PROXY_UNIT"
+    echo "proxy local-only: 127.0.0.1:$PROXY_PORT"
+    ;;
+  lan-on)
+    set_config PROXY_BIND 0.0.0.0
+    systemctl --user try-restart "$PROXY_UNIT"
+    echo "proxy open to private network: 0.0.0.0:$PROXY_PORT (IPv4 only, clients limited by ALLOWED_CLIENTS)"
+    ;;
+  watch)
+    if [ -f "$DRAIN_FLAG" ]; then
+      if lan_in_use; then
+        echo "watch: draining, LAN client seen in last ${DRAIN_HOURS}h; proxy stays up"
+      elif [ -n "${WATCH_DRY:-}" ]; then
+        echo "watch: DRY RUN, would stop the drained proxy"
+      else
+        stop_proxy
+        echo "watch: no LAN client for ${DRAIN_HOURS}h; proxy and timer stopped"
+      fi
+      return 0
+    fi
+    local n=0 rc=0
+    [ -f "$WATCH_STATE" ] && n=$(cat "$WATCH_STATE" 2>/dev/null || echo 0)
+    if ipv4_up; then n=$((n + 1)); else n=0; fi
+    echo "$n" > "$WATCH_STATE"
+    echo "watch: IPv4 up streak $n/$WATCH_NEEDED"
+    if [ "$n" -ge "$WATCH_NEEDED" ]; then
+      if [ -n "${WATCH_DRY:-}" ]; then
+        echo "watch: DRY RUN, would run: off --force"
+      else
+        rm -f "$WATCH_STATE"
+        echo "watch: IPv4 is back, disabling the proxy workaround"
+        mkdir -p "$(dirname "$REPORT")"
+        run off --force --auto || rc=$?
+        {
+          date
+          echo "auto-revert exit code: $rc"
+          run status
+        } >"$REPORT" 2>&1 || true
+        cat "$REPORT"
+        return "$rc"
+      fi
+    fi
+    ;;
+  off)
+    if [ "${2:-}" != "--force" ] && ! ipv4_up; then
+      echo "IPv4 still down ($CHECK_URL); refusing. Use 'off --force' to override." >&2
+      return 1
+    fi
+    services=$(routed_services)
+    global_off
+    remove_dropins
+    rm -f "$WATCH_STATE"
+    systemctl --user daemon-reload
+    local restart_rc=0
+    # shellcheck disable=SC2086
+    restart_services $services || restart_rc=$?
+    if [ "${3:-}" = "--auto" ] && lan_in_use; then
+      touch "$DRAIN_FLAG"
+      echo "LAN clients still use the proxy: left running until ${DRAIN_HOURS}h without one ('off --force' stops it now)"
+    else
+      stop_proxy
+    fi
+    return "$restart_rc"
+    ;;
+  status)
+    echo "config:  $CONFIG ($([ -f "$CONFIG" ] && echo present || echo "absent, using defaults"))"
+    echo "proxy:   $(systemctl --user is-active "$PROXY_UNIT" 2>/dev/null || true), $(systemctl --user is-enabled "$PROXY_UNIT" 2>/dev/null || true), bind $(ss -Hltn "sport = :$PROXY_PORT" 2>/dev/null | awk 'NR==1{print $4}')"
+    echo "watch:   timer $(systemctl --user is-active "$WATCH_TIMER" 2>/dev/null || true)"
+    [ -f "$DRAIN_FLAG" ] && echo "drain:   proxy kept for LAN clients ($DRAIN_FLAG)"
+    echo "global:  $([ -f "$ENVD" ] && echo on || echo off) ($ENVD)"
+    for s in $( { routed_services; wanted_services; } | sort -u); do
+      echo "service: $s $(systemctl --user is-active "$s" 2>/dev/null || true), $([ -f "$UNITDIR/$s.d/ipv6-proxy.conf" ] && echo "uses proxy" || echo "not routed")"
+    done
+    check
+    ;;
+  *)
+    echo "usage: $(basename "$0") [on|off [--force]|global-on|global-off|lan-on|lan-off|watch|status|-e|-d|-i]" >&2
+    echo "  no args: interactive menu in a terminal, otherwise 'on'" >&2
+    return 2 ;;
+esac
+}
+
+confirm() {
+  local ans
+  read -r -p "$1 [y/N] " ans
+  [[ "$ans" =~ ^[Yy]([Ee][Ss])?$ ]]
+}
+
+menu() {
+  local choice rc
+  while true; do
+    echo
+    echo "== ipv6 proxy =="
+    run status || true
+    echo
+    echo "  1) Enable all   (proxy + global env + watch timer + services: ${PROXY_SERVICES:-none})"
+    echo "  2) Disable all  (remove everything; restarts routed services)"
+    echo "  3) Global proxy on   (user env only, no service restart)"
+    echo "  4) Global proxy off"
+    echo "  5) LAN access on  (listen 0.0.0.0, allowed clients only)"
+    echo "  6) LAN access off (listen 127.0.0.1 only)"
+    echo "  7) Refresh status"
+    echo "  q) Quit"
+    read -r -p "Choice: " choice || return 0
+    rc=0
+    case "$choice" in
+      1) confirm "Enable proxy and restart services (${PROXY_SERVICES:-none})?" && { "$0" on || rc=$?; } ;;
+      2)
+        if ! ipv4_up; then
+          echo "WARNING: IPv4 is still down. Disabling cuts off IPv4-only access again."
+        fi
+        confirm "Disable everything and restart routed services?" && { "$0" off --force || rc=$?; } ;;
+      3) "$0" global-on || rc=$? ;;
+      4) "$0" global-off || rc=$? ;;
+      5) "$0" lan-on || rc=$? ;;
+      6) "$0" lan-off || rc=$? ;;
+      7) ;;
+      q|Q) return 0 ;;
+      *) echo "unknown choice: $choice" ;;
+    esac
+    [ "$rc" -eq 0 ] || echo "(exit $rc)"
+  done
+}
+
+case "${1:-}" in
+  --disable|-d) set -- off --force ;;
+  --enable|-e)  set -- on ;;
+  --interactive|-i) menu; exit 0 ;;
+  "") if [ -t 0 ] && [ -t 1 ]; then menu; exit 0; else set -- on; fi ;;
+esac
+
+run "$@"
