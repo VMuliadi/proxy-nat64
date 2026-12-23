@@ -2,6 +2,19 @@
 
 Covers every gap found in the project review. Authentication is included as an optional setting, off by default.
 
+## Status on 2026-12-23
+
+| Phase | State |
+| --- | --- |
+| 1 Foundation | Done. CI has not run: the repository has no remote yet. |
+| 2 Robustness | Done |
+| 3 Security | Done |
+| 4 Features | Done. NAT64 discovery is tested with stand-ins only: this network has no DNS64. |
+| 5 Other platforms | Built. System-wide mode is tested with stand-ins only. The macOS sample is untested. |
+| 6.1 Diagrams, 6.2 graph, 6.5 upgrade | Done |
+| 6.3 License name | Unchanged, no change requested |
+| 6.4 Serena config | Not done, needs the owner's approval |
+
 Phases are in working order: each one depends on the phases before it. Sizes are rough: S is under an hour, M is a few hours, L is a day or more.
 
 ## Decisions needed from the owner
