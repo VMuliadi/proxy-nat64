@@ -1,0 +1,14 @@
+---
+# For the services in dropin_services.
+- name: Remove the drop-ins
+  ansible.builtin.file:
+    path: "{{ unit_dir }}/{{ item }}.d/ipv6-proxy.conf"
+    state: absent
+  loop: "{{ dropin_services }}"
+
+- name: Remove empty drop-in folders
+  ansible.builtin.command:
+    argv: [rmdir, --ignore-fail-on-non-empty, "{{ unit_dir }}/{{ item }}.d"]
+    removes: "{{ unit_dir }}/{{ item }}.d"
+  loop: "{{ dropin_services }}"
+  changed_when: true

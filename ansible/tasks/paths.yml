@@ -1,0 +1,10 @@
+---
+- name: Choose the folders for the programs
+  ansible.builtin.set_fact:
+    bin_dir: "{{ (root_dir + '/usr/local/bin') if system_mode else home_dir + '/.local/bin' }}"
+    unit_source: "{{ playbook_dir }}/../systemd/{{ 'system/' if system_mode else '' }}{{ proxy_unit }}"
+    # Shipped up to internal version 0.7.0. Removed on install and uninstall.
+    old_files:
+      - "{{ (root_dir + '/usr/local/bin') if system_mode else home_dir + '/.local/bin' }}/ipv6-proxy"
+      - "{{ unit_dir }}/ipv6-proxy-watch.service"
+      - "{{ unit_dir }}/ipv6-proxy-watch.timer"

@@ -1,6 +1,6 @@
 # Running without systemd
 
-The proxy is one Python file and runs on its own. The `ipv6-proxy` control script needs systemd, so on other hosts there is no `on`, `off` or auto-revert: you start the proxy, point programs at it, and stop it yourself when IPv4 returns.
+The proxy is one Python file and runs on its own. The Ansible playbook needs systemd, so on other hosts there is no `start` or `stop`: you start the proxy, point programs at it, and stop it yourself when IPv4 returns.
 
 ## Any Unix host
 
@@ -8,7 +8,7 @@ The proxy is one Python file and runs on its own. The `ipv6-proxy` control scrip
 PROXY_PORT=18118 python3 ipv6-connect-proxy.py
 ```
 
-Settings are the environment variables in [ipv6-proxy.conf.example](../ipv6-proxy.conf.example). Those under "Control script" have no effect. Check them with `python3 ipv6-connect-proxy.py --check-config`.
+Settings are the environment variables in [ipv6-proxy.conf.example](../ipv6-proxy.conf.example). Those under "Playbook" have no effect. Check them with `python3 ipv6-connect-proxy.py --check-config`.
 
 ## macOS
 

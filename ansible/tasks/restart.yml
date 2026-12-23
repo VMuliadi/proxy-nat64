@@ -1,0 +1,18 @@
+---
+# A failure is reported but does not stop the others.
+- name: Restart the services
+  ansible.builtin.command:
+    argv: "{{ systemctl + ['restart', item] }}"
+  loop: "{{ restart_list }}"
+  register: restarts
+  changed_when: restarts.rc == 0
+  failed_when: false
+
+- name: Report the restarts
+  ansible.builtin.debug:
+    msg: >-
+      {{ 'restarted: ' + item.item if item.rc == 0
+         else 'could not restart ' + item.item + '; check: ' + journalctl + ' -u ' + item.item }}
+  loop: "{{ restarts.results }}"
+  loop_control:
+    label: "{{ item.item }}"

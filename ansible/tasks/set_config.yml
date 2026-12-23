@@ -1,0 +1,22 @@
+---
+# Set NAME=value in the settings file, keeping everything else.
+- name: Create the settings folder
+  ansible.builtin.file:
+    path: "{{ conf_dir }}"
+    state: directory
+    mode: "{{ '0755' if system_mode else omit }}"
+
+# lineinfile would create it with umask permissions
+- name: Create the settings file, unless there is one
+  ansible.builtin.copy:
+    dest: "{{ config_file }}"
+    content: ""
+    mode: "0600"
+    force: false
+
+- name: "Write {{ setting_name }}"
+  ansible.builtin.lineinfile:  # noqa risky-file-permissions (keeps the file's own mode)
+    path: "{{ (config_link.stat.lnk_source if config_link.stat.islnk | default(false) else config_file) }}"
+    regexp: "^{{ setting_name }}="
+    line: "{{ setting_name }}={{ setting_value }}"
+    create: false

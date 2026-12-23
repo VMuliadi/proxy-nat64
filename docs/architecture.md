@@ -5,12 +5,10 @@
 ## Components
 
 ```mermaid
-flowchart TB
+flowchart LR
     CONF["~/.config/ipv6-proxy.conf"]
     subgraph control [Control]
-        CLI["ipv6-proxy script"]
-        TIMER["ipv6-proxy-watch.timer<br/>every 5 minutes"]
-        WATCH["ipv6-proxy-watch.service"]
+        CLI["Ansible playbook"]
     end
     subgraph data [Traffic]
         PROXY["ipv6-connect-proxy.service<br/>ipv6-connect-proxy.py"]
@@ -19,8 +17,6 @@ flowchart TB
     end
     CONF --> CLI
     CONF --> PROXY
-    TIMER --> WATCH
-    WATCH -- "runs 'ipv6-proxy watch'" --> CLI
     CLI -- "starts and stops" --> PROXY
     CLI -- "sets proxy variables" --> SESSION
     CLI -- "writes drop-ins, restarts" --> SVC
@@ -31,14 +27,14 @@ flowchart TB
     PROM[Prometheus] -- "GET /metrics" --> PROXY
 ```
 
-The proxy does not need the control script or systemd. It reads its settings from environment variables.
+The proxy does not need the playbook or systemd. It reads its settings from environment variables.
 
 ## Choosing a route
 
 The proxy resolves the host name, removes refused addresses, and tries the rest with IPv6 first.
 
 ```mermaid
-flowchart TD
+flowchart LR
     R[Request for a host] --> PORT{"Port in ALLOWED_PORTS?"}
     PORT -- no --> E403
     PORT -- yes --> DNS[Resolve host name]
@@ -74,7 +70,7 @@ connect to       2001:67c:2960:6464::8c52:7003
 
 ## Request handling
 
-[sequence-diagrams.md](sequence-diagrams.md) shows each kind of request step by step, and also turning the proxy on and auto-revert.
+The [README](../README.md#sequence-diagrams) shows each kind of request step by step, and also turning the proxy on.
 
 HTTPS content stays encrypted between the client and the site. For plain `http://`, the proxy rewrites the request line and removes proxy headers, then forwards one request per connection. Plain HTTP content is visible to the proxy and to the NAT64 gateway.
 
@@ -82,48 +78,23 @@ HTTPS content stays encrypted between the client and the site. For plain `http:/
 
 ```mermaid
 stateDiagram-v2
+    direction LR
     [*] --> Off
-    Off --> On: on
-    On --> Off: off
-    On --> Off: auto-revert, no recent LAN client
-    On --> Draining: auto-revert, LAN client in last 24 h
-    Draining --> Off: 24 h without a LAN client, or off
-    Draining --> On: on
+    Off --> On: start
+    On --> Off: stop
 ```
 
-| State | Proxy | Proxy variables and service drop-ins | Watch timer |
-| --- | --- | --- | --- |
-| Off | stopped | removed | stopped |
-| On | running | set | running |
-| Draining | running | removed | running |
+| State | Proxy | Proxy variables and service drop-ins |
+| --- | --- | --- |
+| Off | stopped | removed |
+| On | running | set |
 
-`global-on` is a smaller mode: it runs the proxy and sets the session variables, without service drop-ins or the timer.
-
-## Auto-revert
-
-```mermaid
-flowchart TD
-    T[Timer, every 5 minutes] --> D{"Draining?"}
-    D -- yes --> L1{"LAN client in last 24 h?"}
-    L1 -- yes --> KEEP[Keep the proxy]
-    L1 -- no --> STOP[Stop proxy and timer]
-    D -- no --> U{"IPv4 up?"}
-    U -- no --> Z[Reset count to 0]
-    U -- yes --> I[Add 1 to count]
-    I --> N{"Count reached 3?"}
-    N -- no --> W[Wait for next check]
-    N -- yes --> REV[Remove variables and drop-ins,<br/>restart routed services]
-    REV --> L2{"LAN client in last 24 h?"}
-    L2 -- yes --> DR[Start draining]
-    L2 -- no --> STOP
-```
-
-Three checks in a row prevent a revert when IPv4 is only briefly back. The check connects directly and ignores proxy settings, so the proxy cannot make IPv4 look healthy.
+`global-on` is a smaller mode: it runs the proxy and sets the session variables, without service drop-ins.
 
 ## Access control
 
 ```mermaid
-flowchart TD
+flowchart LR
     C[Client] --> K{"IP in BLOCKED_CLIENTS?"}
     K -- yes --> DROP[Dropped, nothing sent]
     K -- no --> A{"IP in ALLOWED_CLIENTS?"}
@@ -151,14 +122,11 @@ Each finished connection produces one record. From it the proxy updates the coun
 
 ## Files created at run time
 
-Paths are for user mode. With `--system` they are under `/etc`, `/run`, `/var/lib/ipv6-proxy` and `/var/log/ipv6-proxy`.
+Paths are for user mode. With `system=true` they are under `/etc`, `/run` and `/var/log/ipv6-proxy`.
 
 | Path | Purpose | Removed by |
 | --- | --- | --- |
-| `~/.config/environment.d/90-ipv6-proxy.conf` | Proxy variables for new login sessions | `off`, `global-off` |
-| `~/.config/ipv6-proxy.env` | Same variables, for loading into a shell | `off`, `global-off` |
-| `~/.config/systemd/user/NAME.service.d/ipv6-proxy.conf` | Drop-in for each routed service | `off` |
-| `~/.config/ipv6-proxy.draining` | Marks the draining state | `on`, `global-on`, `off` |
-| `$XDG_RUNTIME_DIR/ipv6-proxy-watch.count` | Consecutive successful checks | `off` |
+| `~/.config/environment.d/90-ipv6-proxy.conf` | Proxy variables for new login sessions | `stop`, `global-off` |
+| `~/.config/ipv6-proxy.env` | Same variables, for loading into a shell | `stop`, `global-off` |
+| `~/.config/systemd/user/NAME.service.d/ipv6-proxy.conf` | Drop-in for each routed service | `stop` |
 | `~/.local/state/ipv6-proxy/access.log` and `access.log.DATE` | JSON log, with `LOG_FILE` | `LOG_KEEP_DAYS` |
-| `~/.local/state/ipv6-proxy/revert.log` | Report of the last auto-revert | Not removed |

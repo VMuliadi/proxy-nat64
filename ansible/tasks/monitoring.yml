@@ -1,0 +1,12 @@
+---
+# Turns /metrics and the log file on or off together. LOG_FILE is left as it is.
+- name: Follow a linked settings file
+  ansible.builtin.stat:
+    path: "{{ config_file }}"
+  register: config_link
+
+- name: Set monitoring
+  ansible.builtin.include_tasks: set_config.yml
+  vars:
+    setting_name: MONITORING
+    setting_value: "{{ '1' if monitoring | bool else '0' }}"

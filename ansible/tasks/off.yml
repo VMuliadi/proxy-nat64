@@ -1,0 +1,46 @@
+---
+- name: Refuse while IPv4 is still down
+  when: not (skip_ipv4_check | default(false) or force | default(false) | bool)
+  block:
+    # --noproxy '*' so a proxy in the environment cannot fake "up"
+    - name: Try IPv4 directly
+      ansible.builtin.command:
+        argv: [curl, --noproxy, "*", "-4", -sS, --connect-timeout, "5", -m, "15", -o, /dev/null,
+               -w, "%{http_code}", "{{ check_url }}"]
+      register: v4
+      changed_when: false
+      failed_when: false
+    - name: Stop if IPv4 is down
+      ansible.builtin.assert:
+        that: v4.stdout | default('000', true) != '000'
+        fail_msg: "IPv4 still down ({{ check_url }}); refusing. Add -e force=true to override."
+        quiet: true
+
+- name: Find routed services
+  ansible.builtin.include_tasks: routed.yml
+
+- name: Remove the drop-ins
+  ansible.builtin.include_tasks: remove_dropins.yml
+  vars:
+    dropin_services: "{{ routed_services }}"
+
+# also reloads the units
+- name: Turn the global proxy off
+  ansible.builtin.include_tasks: global_off.yml
+
+- name: Restart the services without the proxy
+  ansible.builtin.include_tasks: restart.yml
+  vars:
+    restart_list: "{{ routed_services }}"
+
+- name: Stop the proxy
+  ansible.builtin.command:
+    argv: "{{ systemctl + ['disable', '--now', proxy_unit] }}"
+  changed_when: true
+  failed_when: false
+
+- name: Fail if a service did not restart
+  ansible.builtin.assert:
+    that: restarts.results | rejectattr('rc', 'equalto', 0) | list | length == 0
+    fail_msg: a service did not restart, see above
+    quiet: true

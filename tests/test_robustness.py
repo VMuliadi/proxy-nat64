@@ -78,29 +78,27 @@ class Settings(unittest.TestCase):
 
 
 class ScriptSettings(Sandbox):
-    def test_version_and_help(self):
-        self.assertEqual(self.ok("--version").strip(), VERSION)
-        self.assertIn("check-config", self.ok("--help"))
-        self.assertEqual(self.run_script("nonsense").returncode, 2)
+    def test_unknown_command(self):
+        self.assertIn("unknown command", self.run_play("nonsense").stdout)
 
     def test_bad_values_stop_on(self):
-        self.conf.write_text('PROXY_PORT=abc\nWATCH_NEEDED=0\nPROXY_SERVICES="a/b"\n')
-        result = self.run_script("on")
-        self.assertEqual(result.returncode, 1)
-        for name in ("PROXY_PORT", "WATCH_NEEDED", "PROXY_SERVICES"):
-            self.assertIn(name + ":", result.stderr)
+        self.conf.write_text('PROXY_PORT=abc\nPROXY_SERVICES="a/b"\n')
+        result = self.run_play("on")
+        self.assertNotEqual(result.returncode, 0)
+        for name in ("PROXY_PORT", "PROXY_SERVICES"):
+            self.assertIn(name + ":", result.stdout)
         self.assertFalse((self.tmp / "calls").exists())
 
     def test_off_still_works_with_bad_settings(self):
-        self.conf.write_text("WATCH_NEEDED=zero\n")
-        self.ok("off", "--force")
+        self.conf.write_text("PROXY_PORT=zero\n")
+        self.ok("off", {"force": True})
 
     def test_file_is_never_executed(self):
         marker = self.tmp / "ran"
-        self.conf.write_text(f"NO_PROXY_LIST=$(touch {marker})\nPATH=/nowhere\n")
-        result = self.run_script("check-config")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("unknown setting PATH", result.stderr)
+        self.conf.write_text(f"CHECK_URL=https://$(touch${{IFS}}{marker})\nPATH=/nowhere\n")
+        result = self.run_play("check-config")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("unknown setting PATH", result.stdout)
         self.assertFalse(marker.exists())
 
 

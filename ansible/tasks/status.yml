@@ -1,0 +1,91 @@
+---
+- name: Read the proxy URL
+  ansible.builtin.include_tasks: proxy_url.yml
+
+- name: Find routed services
+  ansible.builtin.include_tasks: routed.yml
+
+- name: Ask systemd about the proxy
+  ansible.builtin.command:
+    argv: "{{ systemctl + ['show', '-p', 'ActiveState', '-p', 'UnitFileState', proxy_unit] }}"
+  register: unit_state
+  changed_when: false
+  failed_when: false
+
+- name: Look for the listener
+  ansible.builtin.command:
+    argv: [ss, -Hltn, "sport = :{{ proxy_port }}"]
+  register: listener
+  changed_when: false
+  failed_when: false
+
+- name: Ask the proxy for its health
+  ansible.builtin.uri:
+    url: "http://{{ proxy_host }}:{{ proxy_port }}/health"
+    headers: "{{ {'Proxy-Authorization': auth_header} if auth_header else {} }}"
+    use_proxy: false
+    return_content: true
+    timeout: 5
+  register: health
+  failed_when: false
+  no_log: true
+
+- name: Look at the environment file
+  ansible.builtin.stat:
+    path: "{{ environment_d }}"
+  register: global_file
+
+- name: Ask systemd about the services
+  ansible.builtin.command:
+    argv: "{{ systemctl + ['is-active'] + all_services }}"
+  register: service_state
+  changed_when: false
+  failed_when: false
+  when: all_services | length > 0
+
+- name: Test IPv4 and IPv6 directly
+  ansible.builtin.command:
+    argv: [curl, --noproxy, "*", "{{ item }}", -sS, --connect-timeout, "5", -m, "15", -o, /dev/null,
+           -w, "%{http_code}", "{{ check_url }}"]
+  loop: ["-4", "-6"]
+  register: direct
+  changed_when: false
+  failed_when: false
+
+# The proxy URL goes in on stdin, so a password never appears in the process list.
+# No --connect-timeout: it would include the time the proxy needs to reach the site.
+- name: Test through the proxy
+  ansible.builtin.command:
+    argv: [curl, --noproxy, "", -K, "-", -sS, -m, "15", -o, /dev/null, -w, "%{http_code}", "{{ item }}"]
+    stdin: 'proxy = "{{ proxy_url }}"'
+  loop: ["{{ check_url }}", "{{ check_url_v4only }}"]
+  register: proxied
+  changed_when: false
+  failed_when: false
+  no_log: true
+
+- name: Show the status
+  ansible.builtin.debug:
+    msg: "{{ lines + services + checks }}"
+  vars:
+    lines:
+      - "config:  {{ config_file }} ({{ 'present' if config_file is file else 'absent, using defaults' }})"
+      - >-
+        proxy:   {{ unit_state.stdout | regex_search('(?m)(?<=^ActiveState=).+$') | default('unknown', true) }},
+        {{ unit_state.stdout | regex_search('(?m)(?<=^UnitFileState=).+$') | default('not installed', true) }},
+        bind {{ (listener.stdout_lines | default([]) | first | default('')).split()[3] | default('') }}
+      - "ipv6:    {{ 'also listening for clients on [' + proxy_bind6 + ']:' + proxy_port if proxy_bind6 else 'off' }}"
+      - "health:  {{ health.content | default('no answer', true) }}"
+      - "log:     {{ log_path or 'no file (LOG_FILE is empty or MONITORING=0)' }}"
+      - "auth:    {{ 'on' if auth_on | bool else 'off' }}"
+      - "global:  {{ 'on' if global_file.stat.exists else 'off' }} ({{ environment_d }})"
+    services: >-
+      {% set out = [] %}{% set states = service_state.stdout_lines | default([]) %}
+      {%- for s in all_services %}{% set _ = out.append('service: ' ~ s ~ ' '
+      ~ (states[loop.index0] | default('unknown')) ~ ', '
+      ~ ('uses proxy' if s in routed_services else 'not routed')) %}{% endfor %}{{ out }}
+    checks:
+      - "check via IPv4:  {{ direct.results[0].stdout | default('000', true) }}  {{ check_url }}"
+      - "check via IPv6:  {{ direct.results[1].stdout | default('000', true) }}  {{ check_url }}"
+      - "check via proxy: {{ proxied.results[0].stdout | default('000', true) }}  {{ check_url }}"
+      - "IPv4-only site via proxy: {{ proxied.results[1].stdout | default('000', true) }}  {{ check_url_v4only }}"

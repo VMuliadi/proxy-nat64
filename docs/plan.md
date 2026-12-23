@@ -42,7 +42,7 @@ Makes every later change checkable.
 | 1.2 | Add a `VERSION` file starting at `0.1.0` and a `CHANGELOG.md` | S | Both files exist and agree |
 | 1.3 | Put the proxy start-up behind `if __name__ == "__main__"` so tests can import it | S | Importing the file starts nothing |
 | 1.4 | Proxy tests in `tests/`, standard-library `unittest` only. They start the proxy on a spare port with fake local sites, allowed through `ALLOWED_DESTINATIONS=127.0.0.0/8`. Cover tunnels, plain HTTP, refused clients, refused destinations, header rewriting and NAT64 address building. | M | `python3 -m unittest` passes without internet access |
-| 1.5 | Script tests in `tests/`: the throwaway-home checks used during the rework, with `systemctl` and `journalctl` replaced by stubs. Cover `on`, `off`, service routing, LAN switching, auto-revert and draining. | M | One command runs them and reports pass or fail |
+| 1.5 | Script tests in `tests/`: the throwaway-home checks used during the rework, with `systemctl` and `journalctl` replaced by stubs. Cover `on`, `off`, service routing, LAN switching. | M | One command runs them and reports pass or fail |
 | 1.6 | `Makefile` with `install`, `uninstall`, `test` and `lint`. `INSTALL.md` then uses `make install`. | S | `make install` into an empty home gives the same files as the manual steps |
 | 1.7 | Lint with `shellcheck` and `ruff`, and fix what they report | S | `make lint` is clean |
 | 1.8 | CI that runs `make lint test` on every push | S | A push shows a passing run |
@@ -99,7 +99,7 @@ Done when: with `PROXY_AUTH` empty, the existing tests pass unchanged. With it s
 | 5.1 | System-wide mode: `ipv6-proxy --system` run as root, with units in `/etc/systemd/system`, settings in `/etc/ipv6-proxy.conf` and the proxy under its own unprivileged account | L | `on` and `off` work for system services on a test machine |
 | 5.2 | Hosts without systemd: document running the proxy alone, with a sample `launchd` file for macOS | M | A macOS user can start the proxy from the documentation |
 
-Task 5.1 cannot be tested in this session, because `sudo` is blocked here. Task 5.2 needs a Mac. The control script itself stays systemd-only: porting `on`, `off` and auto-revert to another service manager is a separate project.
+Task 5.1 cannot be tested in this session, because `sudo` is blocked here. Task 5.2 needs a Mac. The control script itself stays systemd-only: porting `on` and `off` to another service manager is a separate project.
 
 ## Phase 6: Loose ends
 

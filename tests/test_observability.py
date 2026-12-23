@@ -260,6 +260,17 @@ class Cap(unittest.TestCase):
         self.assertIn('client="other"', metrics.render())
 
 
+class MonitoringOff(Logged):
+    settings = {"MONITORING": "0"}
+
+    def test_no_metrics_and_no_file(self):
+        self.assertIn(" 404 ", self.get("/metrics")[0])
+        self.assertIn(" 200 ", self.get("/health")[0])
+        self.proxy.request(connect_request("x"))
+        time.sleep(0.2)
+        self.assertFalse(self.path.exists())
+
+
 class Settings(unittest.TestCase):
     def test_path_resolution(self):
         for env, expected in (
@@ -272,7 +283,7 @@ class Settings(unittest.TestCase):
 
     def test_bad_values(self):
         for name, value in (("LOG_KEEP_DAYS", "-1"), ("METRICS_MAX_CLIENTS", "x"),
-                            ("LOG_FILE", "/tmp")):
+                            ("LOG_FILE", "/tmp"), ("MONITORING", "off")):
             result = proxy_cli("--check-config", **{name: value})
             self.assertEqual(result.returncode, 1, name)
             self.assertTrue(result.stderr.startswith(name), result.stderr)
@@ -285,6 +296,16 @@ class Script(Sandbox):
         folder = self.path(".local/state/ipv6-proxy")
         self.assertEqual(stat.S_IMODE(folder.stat().st_mode), 0o700)
         self.assertIn(str(folder / "access.log"), self.ok("status"))
+
+    def test_monitoring_variable(self):
+        self.ok("install", {"monitoring": "false"})
+        self.assertIn("MONITORING=0", self.conf.read_text().splitlines())
+        self.assertIn("log:     no file", self.ok("status"))
+        self.ok("start", {"monitoring": True})
+        lines = self.conf.read_text().splitlines()
+        self.assertIn("MONITORING=1", lines)
+        self.assertNotIn("MONITORING=0", lines)
+        self.assertNotEqual(self.run_play("stop", {"monitoring": False}).returncode, 0)
 
 
 if __name__ == "__main__":

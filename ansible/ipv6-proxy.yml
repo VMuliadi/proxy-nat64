@@ -1,0 +1,134 @@
+---
+# Route a user session, and optionally chosen systemd services, through the local
+# IPv6-first proxy while the IPv4 WAN is down. Run from the repository root:
+#
+#   ansible-playbook ansible/ipv6-proxy.yml -e cmd=COMMAND
+#
+# cmd:    install, uninstall, start, stop, on (default), off (start = on, stop = off),
+#         global-on, global-off, lan-on, lan-off, status,
+#         block, unblock, allow, disallow, clients, check-config
+# force=true    let 'off' run while IPv4 is still down
+# monitoring=false|true  turn /metrics and the log file off or on (install, start)
+# no_auth=true  let 'lan-on' run without PROXY_AUTH
+# address=...   for block, unblock, allow and disallow
+# system=true   system services, settings in /etc (add --become)
+# Settings: ~/.config/ipv6-proxy.conf (see ipv6-proxy.conf.example)
+- name: Manage ipv6-proxy
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    proxy_action: >-
+      {{ {'start': 'on', 'stop': 'off'}.get(cmd | default('on'), cmd | default('on')) }}
+    system_mode: "{{ system | default(false) | bool }}"
+    # For 'make install-system DESTDIR=...' and the tests: moves every system path under
+    # another directory and skips the root check.
+    root_dir: "{{ proxy_root | default('') }}"
+    home_dir: "{{ lookup('ansible.builtin.env', 'HOME') }}"
+    conf_dir: >-
+      {{ (root_dir + '/etc') if system_mode
+         else (lookup('ansible.builtin.env', 'XDG_CONFIG_HOME') or home_dir + '/.config') }}
+    config_file: "{{ conf_dir }}/ipv6-proxy.conf"
+    proxy_bin: "{{ playbook_dir }}/../ipv6-connect-proxy.py"
+    # -I: import nothing from the folder of the program
+    proxy_cli: [python3, -I, "{{ proxy_bin }}", --config, "{{ config_file }}"]
+    proxy_unit: ipv6-connect-proxy.service
+    systemctl: "{{ ['systemctl'] if system_mode else ['systemctl', '--user'] }}"
+    journalctl: "{{ 'journalctl' if system_mode else 'journalctl --user' }}"
+    unit_dir: "{{ (root_dir + '/etc/systemd/system') if system_mode else conf_dir + '/systemd/user' }}"
+    environment_d: >-
+      {{ (root_dir + '/etc' if system_mode else conf_dir) + '/environment.d/90-ipv6-proxy.conf' }}
+    shell_env: >-
+      {{ (root_dir + '/etc/profile.d/ipv6-proxy.sh') if system_mode
+         else conf_dir + '/ipv6-proxy.env' }}
+    # every login shell reads the system files; they never hold a password
+    env_mode: "{{ '0644' if system_mode else '0600' }}"
+    all_services: "{{ routed_services | union(wanted_services) | sort }}"
+    proxy_var_names: [HTTPS_PROXY, https_proxy, HTTP_PROXY, http_proxy, NO_PROXY, no_proxy, NODE_USE_ENV_PROXY]
+  tasks:
+    - name: Check the Ansible version
+      ansible.builtin.assert:
+        that: ansible_version.full is version('2.16', '>=')
+        fail_msg: "needs ansible-core 2.16 or later, this is {{ ansible_version.full }}"
+        quiet: true
+
+    - name: Check the root folder
+      ansible.builtin.assert:
+        that:
+          - system_mode
+          - root_dir is abs
+          - root_dir | realpath != '/'
+        fail_msg: "proxy_root: needs system=true and an absolute path other than /"
+        quiet: true
+      when: root_dir | length > 0
+
+    - name: Check the command
+      ansible.builtin.assert:
+        that: >-
+          proxy_action in ['install', 'uninstall', 'on', 'off', 'global-on', 'global-off', 'lan-on', 'lan-off', 'status',
+          'block', 'unblock', 'allow', 'disallow', 'clients', 'check-config']
+        fail_msg: "unknown command: {{ proxy_action }}"
+        quiet: true
+
+    - name: Require root for system mode
+      when: system_mode and not root_dir
+      block:
+        - name: Read the user id
+          ansible.builtin.command: id -u
+          register: uid
+          changed_when: false
+        - name: Stop unless root
+          ansible.builtin.assert:
+            that: uid.stdout == '0'
+            fail_msg: system=true must be run as root (add --become)
+            quiet: true
+
+    - name: Read the settings
+      ansible.builtin.include_tasks: tasks/settings.yml
+
+    - name: Validate the settings
+      ansible.builtin.include_tasks: tasks/check_config.yml
+      when: proxy_action in ['on', 'global-on', 'lan-on', 'check-config', 'block', 'unblock', 'allow', 'disallow']
+
+    - name: Check the monitoring choice
+      ansible.builtin.assert:
+        that:
+          - proxy_action in ['install', 'on']
+          - monitoring | string | lower in ['true', 'false', 'yes', 'no', '1', '0']
+        fail_msg: monitoring=true or false, with install or start only
+        quiet: true
+      when: monitoring is defined
+
+    # before 'start', so the restart picks it up
+    - name: Set monitoring
+      when: monitoring is defined and proxy_action == 'on'
+      block:
+        - name: Write the monitoring choice
+          ansible.builtin.include_tasks: tasks/monitoring.yml
+        - name: Read the settings again
+          ansible.builtin.include_tasks: tasks/settings.yml
+
+    - name: Run the command
+      ansible.builtin.include_tasks: "tasks/{{ action_files[proxy_action] }}.yml"
+      when: proxy_action != 'check-config'
+      vars:
+        action_files:
+          install: install
+          uninstall: uninstall
+          "on": "on"
+          "off": "off"
+          global-on: global_on
+          global-off: global_off
+          lan-on: lan
+          lan-off: lan
+          status: status
+          block: lists
+          unblock: lists
+          allow: lists
+          disallow: lists
+          clients: clients
+
+    # after 'install', which creates the settings file
+    - name: Write the monitoring choice after install
+      ansible.builtin.include_tasks: tasks/monitoring.yml
+      when: monitoring is defined and proxy_action == 'install'

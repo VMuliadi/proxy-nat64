@@ -1,0 +1,10 @@
+---
+- name: Read both lists
+  ansible.builtin.command:
+    argv: "{{ proxy_cli + ['--show-lists'] }}"
+  register: lists
+  changed_when: false
+
+- name: Show both lists
+  ansible.builtin.debug:
+    msg: "{{ lists.stdout_lines }}"

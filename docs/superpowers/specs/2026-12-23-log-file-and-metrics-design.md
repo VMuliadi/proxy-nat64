@@ -18,7 +18,7 @@ The owner wants to see how the proxy is used, per client: total connections, res
 - Storing metric history. Prometheus does that.
 - Dashboards and alert rules.
 - Sites visited per client in the metrics. That detail is in the log file only.
-- Changing the plain line on stdout. The journal and the draining check depend on it.
+- Changing the plain line on stdout. The journal depends on it.
 
 ## Anti-goals
 
@@ -31,7 +31,7 @@ The owner wants to see how the proxy is used, per client: total connections, res
 | | Approach | Trade-off |
 | --- | --- | --- |
 | A | The proxy writes the file and serves `/metrics` itself | One process, no dependency. The proxy file grows. |
-| B | The proxy prints JSON to stdout, systemd writes the file | Less code, but it breaks the draining check, needs `logrotate`, and gives no file without systemd. |
+| B | The proxy prints JSON to stdout, systemd writes the file | Less code, but it needs `logrotate`, and gives no file without systemd. |
 | C | A separate exporter reads the log and serves `/metrics` | A second service, and live values such as open connections are not in the log. |
 
 The owner picked **A**.

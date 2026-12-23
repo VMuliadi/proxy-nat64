@@ -1,0 +1,41 @@
+---
+- name: Require a password for LAN access
+  ansible.builtin.assert:
+    that: auth_on | bool or no_auth | default(false) | bool
+    fail_msg: >-
+      PROXY_AUTH is empty, so every client in ALLOWED_CLIENTS could use the proxy.
+      Set PROXY_AUTH in {{ config_file }}, or add -e no_auth=true.
+    quiet: true
+  when: proxy_action == 'lan-on'
+
+- name: Create the log folder
+  ansible.builtin.include_tasks: log_folder.yml
+
+- name: Follow a linked settings file
+  ansible.builtin.stat:
+    path: "{{ config_file }}"
+  register: config_link
+
+- name: Set the listen address
+  ansible.builtin.include_tasks: set_config.yml
+  vars:
+    setting_name: PROXY_BIND
+    setting_value: "{{ '0.0.0.0' if proxy_action == 'lan-on' else '127.0.0.1' }}"
+
+- name: Turn the IPv6 listener off
+  ansible.builtin.include_tasks: set_config.yml
+  vars:
+    setting_name: PROXY_BIND6
+    setting_value: ""
+  when: proxy_action == 'lan-off' and proxy_bind6 not in ['', '::1']
+
+- name: Restart the proxy if it runs
+  ansible.builtin.command:
+    argv: "{{ systemctl + ['try-restart', proxy_unit] }}"
+  changed_when: true
+
+- name: Say who can reach it
+  ansible.builtin.debug:
+    msg: >-
+      {{ 'proxy open to private network: 0.0.0.0:' + proxy_port + ' (IPv4 only, clients limited by ALLOWED_CLIENTS)'
+         if proxy_action == 'lan-on' else 'proxy local-only: 127.0.0.1:' + proxy_port }}

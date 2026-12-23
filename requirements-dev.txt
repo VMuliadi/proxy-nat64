@@ -1,0 +1,7 @@
+# For make lint and make test. The proxy itself needs only Python.
+ansible-core==2.22.1
+ansible-lint==26.11.1
+prometheus-client==0.27.0
+pytest==9.2.0
+pytest-xdist==3.9.0
+ruff==0.17.8
