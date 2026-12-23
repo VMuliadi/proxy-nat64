@@ -18,6 +18,9 @@
 #                      A manual 'off' always stops the proxy.
 #   status
 #   check-config       validate the settings file
+#   block|unblock ADDRESS    edit BLOCKED_CLIENTS and apply it without a restart
+#   allow|disallow ADDRESS   edit ALLOWED_CLIENTS and apply it without a restart
+#   clients            show both lists
 #   -h, --help | --version
 #   --system COMMAND   (first argument, as root) system services instead of user services
 # Settings: ~/.config/ipv6-proxy.conf (see ipv6-proxy.conf.example)
@@ -38,7 +41,7 @@ if [ "${1:-}" = --system ]; then
   fi
 fi
 
-VERSION=0.6.1
+VERSION=0.7.0
 if [ -n "$SYSTEM" ]; then
   CONFDIR="$ROOT/etc"
 else
@@ -50,7 +53,7 @@ KNOWN="PROXY_BIND PROXY_PORT ALLOWED_CLIENTS ALLOWED_DESTINATIONS NAT64_PREFIXES
   V4_TIMEOUT V4_DOWN_TTL NAT64_TIMEOUT NAT64_DOWN_TTL SHUTDOWN_GRACE PROXY_SERVICES
   PROXY_SERVICE_VARS NO_PROXY_LIST CHECK_URL CHECK_URL_V4ONLY WATCH_NEEDED DRAIN_HOURS
   ALLOWED_PORTS MAX_CONNECTIONS MAX_PER_CLIENT IDLE_TIMEOUT PROXY_AUTH PROXY_AUTH_EXEMPT PROXY_BIND6
-  LOG_FILE LOG_KEEP_DAYS METRICS_MAX_CLIENTS"
+  LOG_FILE LOG_KEEP_DAYS METRICS_MAX_CLIENTS BLOCKED_CLIENTS"
 CONFIG_ERRORS=0
 
 # The file is parsed, never executed, the same way systemd reads an EnvironmentFile:
@@ -345,6 +348,29 @@ set_config() {
   fi
 }
 
+# change_list NAME add|remove ADDRESS: check, write to the settings file, reload.
+change_list() {
+  local value
+  if [ -z "$3" ]; then
+    echo "which address or network? for example 192.168.1.50 or 192.168.1.0/24" >&2
+    return 2
+  fi
+  value=$(python3 "$PROXY_BIN" --edit-list "$1" "$2" "$3") || return 1
+  printf -v "$1" '%s' "$value"
+  export "${1?}"
+  check_config || { echo "not changed" >&2; return 1; }
+  set_config "$1" "$value"
+  echo "$1=$value"
+  if ! "${SC[@]}" is-active --quiet "$PROXY_UNIT"; then
+    echo "the proxy is not running; this applies when it starts"
+  elif "${SC[@]}" reload "$PROXY_UNIT"; then
+    echo "applied"
+  else
+    echo "saved, but the reload failed; restart $PROXY_UNIT to apply it" >&2
+    return 1
+  fi
+}
+
 run() {
 local services
 case "${1:-on}" in
@@ -354,6 +380,11 @@ case "${1:-on}" in
     ;;
 esac
 case "${1:-on}" in
+  block) change_list BLOCKED_CLIENTS add "${2:-}" ;;
+  unblock) change_list BLOCKED_CLIENTS remove "${2:-}" ;;
+  allow) change_list ALLOWED_CLIENTS add "${2:-}" ;;
+  disallow) change_list ALLOWED_CLIENTS remove "${2:-}" ;;
+  clients) python3 "$PROXY_BIN" --show-lists ;;
   check-config)
     check_config || return 1
     echo "settings ok"
@@ -486,6 +517,9 @@ usage() {
   echo "  global-on|global-off  session proxy variables only"
   echo "  lan-on|lan-off        listen on all IPv4 addresses, or on this host only"
   echo "  status                show state and test connectivity"
+  echo "  block|unblock ADDR    keep a client out, or stop doing so"
+  echo "  allow|disallow ADDR   add or remove an allowed client"
+  echo "  clients               show both lists"
   echo "  check-config          validate $CONFIG"
   echo "  watch                 one auto-revert check"
   echo "  -i, --interactive     menu"

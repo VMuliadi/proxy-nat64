@@ -29,7 +29,7 @@ def free_port(host="127.0.0.1", family=socket.AF_INET):
 
 def clean_env(**extra):
     """The caller's environment without anything that would change the proxy or script."""
-    drop = ("PROXY_", "ALLOWED_", "NAT64_", "WATCH_", "IPV6_PROXY_", "XDG_", "MAX_", "LOG", "METRICS_")
+    drop = ("PROXY_", "ALLOWED_", "NAT64_", "WATCH_", "IPV6_PROXY_", "XDG_", "MAX_", "LOG", "METRICS_", "BLOCKED_", "CLIENT_")
     env = {k: v for k, v in os.environ.items()
            if not k.startswith(drop) and not k.lower().endswith("_proxy")}
     env.update(extra)

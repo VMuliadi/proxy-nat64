@@ -5,6 +5,9 @@ Description=IPv6-first HTTP proxy (IPv4 WAN outage workaround)
 # Settings (PROXY_BIND, ALLOWED_CLIENTS, ...): see ipv6-proxy.conf.example
 EnvironmentFile=-%E/ipv6-proxy.conf
 ExecStart=/usr/bin/env python3 %h/.local/bin/ipv6-connect-proxy.py
+# 'systemctl reload' re-reads ALLOWED_CLIENTS and BLOCKED_CLIENTS from this file
+Environment=CLIENT_LISTS_FILE=%E/ipv6-proxy.conf
+ExecReload=/bin/kill -HUP $MAINPID
 Restart=always
 RestartSec=3
 NoNewPrivileges=yes

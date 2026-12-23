@@ -36,6 +36,16 @@ Edit `~/.config/ipv6-proxy.conf`. The defaults work for a single machine.
 
 See [Configuration](README.md#configuration) for all settings.
 
+### Blocking a client
+
+```bash
+ipv6-proxy block 192.168.1.50     # one address, or a network such as 192.168.1.0/24
+ipv6-proxy unblock 192.168.1.50
+ipv6-proxy clients
+```
+
+The change applies at once. See [README](README.md#client-lists).
+
 ### LAN access
 
 The proxy listens on the local host only. To let other machines use it:
@@ -92,6 +102,145 @@ sudo ipv6-proxy --system on
 ```
 
 Remove with `sudo make uninstall-system`.
+
+## systemd units
+
+`make install` and `make install-system` copy these files for you. They are shown here so you can read them before installing, or create them by hand.
+
+### User units
+
+Location: `~/.config/systemd/user/`. `%h` is your home directory and `%E` your configuration directory.
+
+#### `systemd/ipv6-connect-proxy.service`
+
+```ini
+[Unit]
+Description=IPv6-first HTTP proxy (IPv4 WAN outage workaround)
+
+[Service]
+# Settings (PROXY_BIND, ALLOWED_CLIENTS, ...): see ipv6-proxy.conf.example
+EnvironmentFile=-%E/ipv6-proxy.conf
+ExecStart=/usr/bin/env python3 %h/.local/bin/ipv6-connect-proxy.py
+# 'systemctl reload' re-reads ALLOWED_CLIENTS and BLOCKED_CLIENTS from this file
+Environment=CLIENT_LISTS_FILE=%E/ipv6-proxy.conf
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=always
+RestartSec=3
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+# the one writable folder, for LOG_FILE. A path elsewhere needs its own ReadWritePaths.
+ReadWritePaths=-%h/.local/state/ipv6-proxy
+PrivateTmp=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+[Install]
+WantedBy=default.target
+```
+
+#### `systemd/ipv6-proxy-watch.service`
+
+```ini
+[Unit]
+Description=ipv6-proxy auto-revert check (turns the workaround off once IPv4 is back)
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/ipv6-proxy watch
+```
+
+#### `systemd/ipv6-proxy-watch.timer`
+
+```ini
+[Unit]
+Description=ipv6-proxy auto-revert check every 5 minutes
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=5min
+
+[Install]
+WantedBy=timers.target
+```
+
+By hand, after copying the two programs to `~/.local/bin` and saving the files above:
+
+```bash
+mkdir -p -m700 ~/.local/state/ipv6-proxy
+systemctl --user daemon-reload
+ipv6-proxy on
+```
+
+`on` enables and starts the proxy and the timer. To run only the proxy, without the script: `systemctl --user enable --now ipv6-connect-proxy.service`.
+
+### System units
+
+Location: `/etc/systemd/system/`. The programs must be in `/usr/local/bin`. The timer is the same file as the user one.
+
+#### `systemd/system/ipv6-connect-proxy.service`
+
+```ini
+[Unit]
+Description=IPv6-first HTTP proxy (IPv4 WAN outage workaround)
+After=network.target
+
+[Service]
+# Settings (PROXY_BIND, ALLOWED_CLIENTS, ...): see ipv6-proxy.conf.example
+EnvironmentFile=-/etc/ipv6-proxy.conf
+ExecStart=/usr/bin/env python3 /usr/local/bin/ipv6-connect-proxy.py
+# The temporary account cannot read the settings file, so a reload copies the two
+# client lists, and nothing else, to a file it can read.
+RuntimeDirectory=ipv6-proxy
+Environment=CLIENT_LISTS_FILE=/run/ipv6-proxy/lists
+ExecReload=+/bin/sh -c 'grep -E "^[[:space:]]*(ALLOWED|BLOCKED)_CLIENTS=" /etc/ipv6-proxy.conf > /run/ipv6-proxy/lists || true; chmod 644 /run/ipv6-proxy/lists'
+ExecReload=/bin/kill -HUP $MAINPID
+# own unprivileged account, created and removed by systemd
+DynamicUser=yes
+Restart=always
+RestartSec=3
+CapabilityBoundingSet=
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+# /var/log/ipv6-proxy, owned by the temporary account, for LOG_FILE
+LogsDirectory=ipv6-proxy
+LogsDirectoryMode=0700
+PrivateTmp=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+[Install]
+WantedBy=multi-user.target
+```
+
+#### `systemd/system/ipv6-proxy-watch.service`
+
+```ini
+[Unit]
+Description=ipv6-proxy auto-revert check (turns the workaround off once IPv4 is back)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/ipv6-proxy --system watch
+```
+
+By hand:
+
+```bash
+sudo systemctl daemon-reload
+sudo ipv6-proxy --system on
+```
+
+### Common commands
+
+Add `sudo` and drop `--user` for the system units.
+
+```bash
+systemctl --user status ipv6-connect-proxy.service
+systemctl --user reload ipv6-connect-proxy.service    # apply the client lists
+systemctl --user restart ipv6-connect-proxy.service   # apply other settings
+journalctl --user -u ipv6-connect-proxy.service -f
+systemctl --user list-timers ipv6-proxy-watch.timer
+```
 
 ## Upgrade
 

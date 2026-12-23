@@ -31,7 +31,7 @@ import sys
 import time
 from urllib.parse import quote, urlsplit
 
-VERSION = "0.6.1"
+VERSION = "0.7.0"
 
 REJECT_LOG_INTERVAL = 60  # log a rejected client at most once per this many s
 NAT64_MAX_ADDRS = 2       # IPv4 addresses per host to try through NAT64
@@ -46,7 +46,10 @@ DURATION_BUCKETS = (1, 10, 60, 300, 1800, 3600)              # seconds
 # result -> the HTTP status of the connection, or what HTTP would have used for SOCKS5
 RESULT_STATUS = {"ok": 200, "idle": 200, "stopped": 200, "bad_request": 400,
                  "port_refused": 403, "destination_refused": 403, "auth_failed": 407,
-                 "upstream_failed": 502, "over_limit": 503, "client_rejected": 0}
+                 "upstream_failed": 502, "over_limit": 503, "client_rejected": 0,
+                 "client_blocked": 0}
+LOOPBACK = (ipaddress.ip_network("127.0.0.0/8"), ipaddress.ip_network("::1/128"))
+CLIENT_LISTS = ("ALLOWED_CLIENTS", "BLOCKED_CLIENTS")     # re-read on SIGHUP
 # Printable ASCII without space, quotes, backslash and comma.
 WELL_KNOWN_NAT64 = ipaddress.ip_network("64:ff9b::/96")
 DISCOVERY_NAME = "ipv4only.arpa"            # RFC 7050
@@ -61,6 +64,7 @@ ALLOWED_PORTS = MAX_CONNECTIONS = MAX_PER_CLIENT = IDLE_TIMEOUT = None
 PROXY_AUTH = PROXY_AUTH_EXEMPT = None
 LISTEN6 = NAT64_AUTO = None
 LOG_FILE = LOG_KEEP_DAYS = METRICS_MAX_CLIENTS = None
+BLOCKED_CLIENTS = None
 
 
 class ConfigError(Exception):
@@ -143,6 +147,7 @@ def configure(env):
         errors.append(f"PROXY_BIND: not an IPv4 address: {bind!r}")
     values["LISTEN"] = (bind, number("PROXY_PORT", 18118, 1, 65535, integer=True))
     values["ALLOWED_CLIENTS"] = networks("ALLOWED_CLIENTS", DEFAULT_CLIENTS)
+    values["BLOCKED_CLIENTS"] = networks("BLOCKED_CLIENTS", "")   # always wins over allowed
     # Non-global networks that clients may reach through the proxy. Empty: none.
     values["ALLOWED_DESTINATIONS"] = networks("ALLOWED_DESTINATIONS", "")
     bind6 = env.get("PROXY_BIND6", "").strip()           # empty: no IPv6 listener
@@ -195,7 +200,8 @@ _reject_seen = {}
 _clients = {}             # client IP -> open connections
 _discovered = []          # NAT64 prefixes found through DNS64
 _discover_next = 0.0
-_stats = {"total": 0, "v6": 0, "v4": 0, "nat64": 0, "refused": 0, "failed": 0}
+_stats = {"total": 0, "v6": 0, "v4": 0, "nat64": 0, "refused": 0, "failed": 0, "blocked": 0}
+_active = {}              # handler task -> (client IP, its writer)
 _started = time.monotonic()
 _start_time = time.time()
 access_log = None         # AccessLog when LOG_FILE is set
@@ -305,6 +311,7 @@ class Metrics:
         self.connect = {r: Histogram(CONNECT_BUCKETS) for r in ("v6", "v4", "nat64")}
         self.duration = Histogram(DURATION_BUCKETS)
         self.rejected = 0
+        self.blocked = 0
 
     def client_label(self, client):
         if client not in self.clients:
@@ -348,6 +355,8 @@ class Metrics:
                [f"ipv6_proxy_open_connections {max(0, sum(_clients.values()) - 1)}"])
         metric("rejected_clients_total", "counter", "Connections from clients not allowed.",
                [f"ipv6_proxy_rejected_clients_total {self.rejected}"])
+        metric("blocked_clients_total", "counter", "Connections dropped for BLOCKED_CLIENTS.",
+               [f"ipv6_proxy_blocked_clients_total {self.blocked}"])
         metric("ipv4_down", "gauge", "1 while IPv4 is marked down.",
                [f"ipv6_proxy_ipv4_down {int(now < _v4_down_until)}"])
         metric("nat64_gateway_up", "gauge", "0 while a NAT64 gateway is being skipped.", [
@@ -367,6 +376,9 @@ def record(client, result, route="none", sent=0, received=0, connect=None, durat
     if count:
         if result == "client_rejected":
             metrics.rejected += 1
+        elif result == "client_blocked":
+            metrics.blocked += 1
+            _stats["blocked"] += 1
         else:
             metrics.finished(client, route, result, sent, received, connect, duration)
     if write and access_log:
@@ -394,9 +406,86 @@ def address(ip):
         a = a.ipv4_mapped
     return a
 
+def client_blocked(ip):
+    a = address(ip)
+    return any(a in n for n in BLOCKED_CLIENTS)
+
 def client_ok(ip):
     a = address(ip)
-    return any(a in n for n in ALLOWED_CLIENTS)
+    return not client_blocked(ip) and any(a in n for n in ALLOWED_CLIENTS)
+
+def read_settings(path):
+    """NAME=value lines of the settings file, read the way systemd and the script do."""
+    values = {}
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            m = re.fullmatch(r"\s*([A-Za-z_][A-Za-z0-9_]*)=(.*?)\s*", line.rstrip("\n"))
+            if m:
+                value = m[2]
+                if len(value) > 1 and value[0] == value[-1] and value[0] in "\"'":
+                    value = value[1:-1]
+                values[m[1]] = value
+    return values
+
+def reload_clients():
+    """Take both client lists from CLIENT_LISTS_FILE and cut off clients no longer let in."""
+    global ALLOWED_CLIENTS, BLOCKED_CLIENTS
+    path = os.environ.get("CLIENT_LISTS_FILE", "")
+    if not path:
+        log("reload: no CLIENT_LISTS_FILE, client lists unchanged")
+        return
+    try:
+        found = read_settings(path)
+        lists = {"ALLOWED_CLIENTS": found.get("ALLOWED_CLIENTS", DEFAULT_CLIENTS),
+                 "BLOCKED_CLIENTS": found.get("BLOCKED_CLIENTS", "")}
+        new = {name: [ipaddress.ip_network(n.strip()) for n in text.split(",") if n.strip()]
+               for name, text in lists.items()}
+    except (OSError, ValueError) as e:
+        log(f"reload failed, client lists unchanged: {e}")
+        return
+    if LISTEN6 and not any(n.version == 6 for n in new["ALLOWED_CLIENTS"]):
+        log("reload failed, client lists unchanged: PROXY_BIND6 needs an IPv6 network")
+        return
+    ALLOWED_CLIENTS, BLOCKED_CLIENTS = new["ALLOWED_CLIENTS"], new["BLOCKED_CLIENTS"]
+    cut = 0
+    for task, (ip, writer) in list(_active.items()):
+        if not client_ok(ip):
+            writer.transport.abort()
+            task.cancel()
+            cut += 1
+    log(f"reloaded client lists: {len(ALLOWED_CLIENTS)} allowed, "
+        f"{len(BLOCKED_CLIENTS)} blocked, {cut} connection(s) closed")
+
+def edit_list(name, action, address_text):
+    """The new value of a client list after adding or removing one entry. Raises ValueError."""
+    entry = ipaddress.ip_network(address_text)
+    current = list(ALLOWED_CLIENTS if name == "ALLOWED_CLIENTS" else BLOCKED_CLIENTS)
+    local = any(entry.version == n.version and entry.overlaps(n) for n in LOOPBACK)
+
+    def show(n):
+        return str(n.network_address) if n.prefixlen == n.max_prefixlen else str(n)
+
+    if action == "add":
+        if name == "BLOCKED_CLIENTS" and local:
+            raise ValueError(f"{address_text} includes this host; blocking it would cut off "
+                             "local programs")
+        if entry not in current:
+            current.append(entry)
+    elif entry in current:
+        if name == "ALLOWED_CLIENTS":
+            if len(current) == 1:
+                raise ValueError("that is the last allowed entry; nobody could connect")
+            if local:
+                raise ValueError("local programs need that entry")
+        current.remove(entry)
+    else:
+        wider = [show(n) for n in current
+                 if n.version == entry.version and entry.subnet_of(n)]
+        hint = f"; it is part of {', '.join(wider)}" if wider else ""
+        if wider and name == "ALLOWED_CLIENTS":
+            hint += " (use 'block' to keep out a single address)"
+        raise ValueError(f"{address_text} is not in the list{hint}")
+    return ",".join(show(n) for n in current)
 
 def auth_required(ip):
     a = address(ip)
@@ -762,6 +851,15 @@ async def read_socks(ip, cr, cw, info):
 async def handle(cr, cw):
     peer = cw.get_extra_info("peername")
     ip = peer[0].split("%")[0] if peer else "?"
+    if peer and client_blocked(ip):             # first check: nothing is read or sent
+        now = time.monotonic()
+        if now - _reject_seen.get((ip, "blocked"), -1e9) >= REJECT_LOG_INTERVAL:
+            _reject_seen[ip, "blocked"] = now
+            log(f"{ip} - blocked client")
+            record(ip, "client_blocked", count=False)
+        record(ip, "client_blocked", write=False)
+        cw.transport.abort()
+        return
     if not peer or not client_ok(ip):
         now = time.monotonic()
         if now - _reject_seen.get(ip, -1e9) >= REJECT_LOG_INTERVAL:
@@ -784,9 +882,12 @@ async def handle(cr, cw):
         await aclose(cw)
         return
     _clients[ip] = open_now + 1
+    task = asyncio.current_task()
+    _active[task] = ip, cw
     try:
         await session(cr, cw, ip)
     finally:
+        del _active[task]
         _clients[ip] -= 1
         if not _clients[ip]:
             del _clients[ip]
@@ -871,6 +972,8 @@ async def serve():
         active.add(task)
         try:
             await handle(cr, cw)
+        except asyncio.CancelledError:
+            cw.close()          # cut off by a reload or by shutdown
         finally:
             active.discard(task)
 
@@ -881,6 +984,7 @@ async def serve():
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGTERM, signal.SIGINT):
         loop.add_signal_handler(sig, stop.set)
+    loop.add_signal_handler(signal.SIGHUP, reload_clients)
     servers = [await asyncio.start_server(client, *LISTEN, family=socket.AF_INET)]
     where = str(LISTEN)
     if LISTEN6:
@@ -909,7 +1013,8 @@ def main(argv=None):
                     "DIAL_TIMEOUT, V4_TIMEOUT, V4_DOWN_TTL, NAT64_TIMEOUT, NAT64_DOWN_TTL, "
                     "SHUTDOWN_GRACE, ALLOWED_PORTS, MAX_CONNECTIONS, MAX_PER_CLIENT, IDLE_TIMEOUT, "
                     "PROXY_AUTH, PROXY_AUTH_EXEMPT, PROXY_BIND6, LOG_FILE, LOG_KEEP_DAYS, "
-                    "METRICS_MAX_CLIENTS. See ipv6-proxy.conf.example.")
+                    "METRICS_MAX_CLIENTS, BLOCKED_CLIENTS. SIGHUP re-reads the client lists from "
+                    "CLIENT_LISTS_FILE. See ipv6-proxy.conf.example.")
     parser.add_argument("--version", action="version", version=VERSION)
     parser.add_argument("--check-config", action="store_true",
                         help="validate the settings and exit")
@@ -917,6 +1022,10 @@ def main(argv=None):
                         help="print the proxy URL for programs on this host and exit")
     parser.add_argument("--log-path", action="store_true",
                         help="print the log file path (empty: no file) and exit")
+    parser.add_argument("--edit-list", nargs=3, metavar=("NAME", "add|remove", "ADDRESS"),
+                        help="print a client list with one entry added or removed, and exit")
+    parser.add_argument("--show-lists", action="store_true",
+                        help="print both client lists and exit")
     args = parser.parse_args(argv)
     try:
         configure(os.environ)
@@ -924,7 +1033,19 @@ def main(argv=None):
         for message in e.args:
             print(message, file=sys.stderr)
         sys.exit(1)
-    if args.log_path:
+    if args.edit_list:
+        name, action, entry = args.edit_list
+        if name not in CLIENT_LISTS or action not in ("add", "remove"):
+            parser.error("unknown list or action")
+        try:
+            print(edit_list(name, action, entry))
+        except ValueError as e:
+            print(e, file=sys.stderr)
+            sys.exit(1)
+    elif args.show_lists:
+        print("blocked:", ", ".join(map(str, BLOCKED_CLIENTS)) or "none")
+        print("allowed:", ", ".join(map(str, ALLOWED_CLIENTS)) or "none")
+    elif args.log_path:
         print(LOG_FILE)
     elif args.local_proxy_url:
         print(local_proxy_url())

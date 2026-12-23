@@ -33,6 +33,10 @@ PROXY_BIND=127.0.0.1
 # Seconds open connections get to finish when the proxy stops
 #SHUTDOWN_GRACE=10
 
+# Clients that are dropped at once, even if allowed above. Addresses or networks.
+# 'ipv6-proxy block ADDRESS' and 'unblock ADDRESS' change this line.
+#BLOCKED_CLIENTS=
+
 # Private networks that clients may reach through the proxy. Default: none.
 #ALLOWED_DESTINATIONS=
 

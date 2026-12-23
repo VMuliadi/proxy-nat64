@@ -7,7 +7,7 @@ Report vulnerabilities privately with **Security → Report a vulnerability** on
 ## What protects the proxy
 
 1. It listens on `127.0.0.1` unless you run `lan-on`.
-2. Only addresses in `ALLOWED_CLIENTS` may connect.
+2. Only addresses in `ALLOWED_CLIENTS` may connect. Those in `BLOCKED_CLIENTS` are dropped first. A device that changes its address gets past a block.
 3. Optional password authentication (`PROXY_AUTH`).
 4. Non-global destinations are refused unless listed in `ALLOWED_DESTINATIONS`.
 5. Only ports in `ALLOWED_PORTS` can be reached. The default is 80 and 443.

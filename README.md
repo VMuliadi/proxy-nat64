@@ -87,6 +87,8 @@ ipv6-proxy status
 | `global-off` | Remove the user-wide proxy variables. The proxy keeps running. |
 | `lan-on` | Listen on `0.0.0.0`, for clients in `ALLOWED_CLIENTS`. |
 | `lan-off` | Listen on `127.0.0.1` only. |
+| `block`, `unblock`, `allow`, `disallow` `ADDRESS` | Edit the client lists and apply them. |
+| `clients` | Show both lists. |
 | `check-config` | Validate the settings file. |
 | `--system COMMAND` | As root: the same commands for system services. |
 | `--help`, `--version` | Help and version. |
@@ -120,6 +122,24 @@ Each service gets a temporary drop-in with the standard proxy variables. `off` r
 PROXY_SERVICE_VARS="MYBOT_PROXY_URL"
 ```
 
+### Client lists
+
+`ALLOWED_CLIENTS` is the whitelist and `BLOCKED_CLIENTS` the blacklist. The blacklist always wins. A blocked client is dropped at once: nothing is read and nothing is sent back.
+
+```bash
+ipv6-proxy block 192.168.1.50       # or a network: 192.168.1.0/24
+ipv6-proxy unblock 192.168.1.50
+ipv6-proxy allow 203.0.113.0/24
+ipv6-proxy disallow 203.0.113.0/24
+ipv6-proxy clients
+```
+
+These edit the settings file and reload the proxy, without a restart. Open connections from a client that is no longer let in are closed; others continue. The commands refuse to block this host or to empty the whitelist.
+
+After editing the file by hand, apply the lists with `systemctl --user reload ipv6-connect-proxy.service`.
+
+The lists match IP addresses. A device that changes its address gets past a block: block its whole range, or use a password. Blocking destination sites is not supported.
+
 ### Password
 
 Off by default. To require one from LAN clients:
@@ -147,7 +167,7 @@ With `LOG_FILE=access.log` (on in the example settings) the proxy writes one JSO
 {"time":"2026-12-23T10:15:02+07:00","client":"192.168.1.50","protocol":"connect","host":"github.com","port":443,"route":"nat64","result":"ok","status":200,"sent":1907,"received":543914,"connect_ms":412,"duration_ms":3120}
 ```
 
-`result` is one of `ok`, `idle`, `stopped`, `bad_request`, `port_refused`, `destination_refused`, `auth_failed`, `upstream_failed`, `over_limit` or `client_rejected`. `status` is the matching HTTP code (`0` for a rejected client). A rejected client is written at most once a minute. A connection is written when it ends.
+`result` is one of `ok`, `idle`, `stopped`, `bad_request`, `port_refused`, `destination_refused`, `auth_failed`, `upstream_failed`, `over_limit` or `client_rejected` or `client_blocked`. `status` is the matching HTTP code (`0` for a rejected or blocked client). Those two are written at most once a minute per address. A connection is written when it ends.
 
 ```bash
 # failed connections today, per client and reason
@@ -179,6 +199,7 @@ scrape_configs:
 | `connection_duration_seconds` | | Histogram of connection length |
 | `open_connections` | | Open now |
 | `rejected_clients_total` | | Connections from clients not allowed |
+| `blocked_clients_total` | | Connections dropped for `BLOCKED_CLIENTS` |
 | `ipv4_down`, `nat64_gateway_up` | `prefix` on the second | Route state |
 | `start_time_seconds`, `info` | `version` on the second | Start time and version |
 
@@ -222,6 +243,7 @@ Settings are read from `~/.config/ipv6-proxy.conf` (`/etc/ipv6-proxy.conf` with 
 | `METRICS_MAX_CLIENTS` | `256` | Client addresses with their own metrics label. |
 | `SHUTDOWN_GRACE` | `10` | Seconds open connections get when the proxy stops. |
 | `ALLOWED_CLIENTS` | loopback, RFC 1918 ranges, `100.64.0.0/10` | Networks that may use the proxy. |
+| `BLOCKED_CLIENTS` | none | Clients dropped at once, even if allowed. |
 | `ALLOWED_DESTINATIONS` | none | Non-global networks that clients may reach through the proxy. |
 | `NAT64_PREFIXES` | two public gateways | Comma-separated `/96` gateways, tried in order. Empty disables NAT64. The word `auto` adds the network's own gateway, found through DNS64. |
 | `DIAL_TIMEOUT`, `V4_TIMEOUT`, `NAT64_TIMEOUT` | `10`, `3`, `5` | Connect timeouts in seconds. |

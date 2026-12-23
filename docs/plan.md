@@ -14,7 +14,7 @@ Covers every gap found in the project review. Authentication is included as an o
 | 6.1 Diagrams, 6.2 graph, 6.5 upgrade | Done |
 | 6.3 License name | Unchanged, no change requested |
 | 6.4 Serena config | Not done, needs the owner's approval |
-| 7 Client whitelist and blacklist | Not started |
+| 7 Client whitelist and blacklist | Done, 0.7.0. Not yet installed on this machine. System mode reload is tested with stand-ins only. |
 | 8 Log file and metrics | Done, 0.6.0, live on this machine. No Prometheus server has scraped it yet. 0.6.1 fixes a parsing fault found by the new log. |
 
 Phases are in working order: each one depends on the phases before it. Sizes are rough: S is under an hour, M is a few hours, L is a day or more.
@@ -115,7 +115,7 @@ These do not depend on the other phases.
 
 ## Phase 7: Client whitelist and blacklist
 
-Not started.
+Done on 2026-12-23.
 
 The whitelist exists already: `ALLOWED_CLIENTS` lists the only networks that may connect. This phase adds the blacklist and makes both easy to manage.
 

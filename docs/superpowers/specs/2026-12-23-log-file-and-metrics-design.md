@@ -134,4 +134,4 @@ All names start with `ipv6_proxy_`.
 
 ## Later
 
-Phase 7 of the work plan adds a client blacklist. When it lands, it adds `blocked_clients_total` and a `client_blocked` result here.
+Phase 7 of the work plan added the client blacklist, with `blocked_clients_total` and a `client_blocked` result (status 0).

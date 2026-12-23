@@ -6,6 +6,12 @@ After=network.target
 # Settings (PROXY_BIND, ALLOWED_CLIENTS, ...): see ipv6-proxy.conf.example
 EnvironmentFile=-/etc/ipv6-proxy.conf
 ExecStart=/usr/bin/env python3 /usr/local/bin/ipv6-connect-proxy.py
+# The temporary account cannot read the settings file, so a reload copies the two
+# client lists, and nothing else, to a file it can read.
+RuntimeDirectory=ipv6-proxy
+Environment=CLIENT_LISTS_FILE=/run/ipv6-proxy/lists
+ExecReload=+/bin/sh -c 'grep -E "^[[:space:]]*(ALLOWED|BLOCKED)_CLIENTS=" /etc/ipv6-proxy.conf > /run/ipv6-proxy/lists || true; chmod 644 /run/ipv6-proxy/lists'
+ExecReload=/bin/kill -HUP $MAINPID
 # own unprivileged account, created and removed by systemd
 DynamicUser=yes
 Restart=always

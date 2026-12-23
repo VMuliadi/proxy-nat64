@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.0
+
+- Client blacklist `BLOCKED_CLIENTS`, checked before the whitelist.
+- Client lists are re-read on `systemctl reload`, without a restart.
+- `ipv6-proxy block`, `unblock`, `allow`, `disallow`, `clients`.
+- The install guide shows the systemd units.
+
 ## 0.6.1
 
 - Fix, broken since 0.2.0: `CONNECT` to an IPv6 address written without brackets got `400`.
