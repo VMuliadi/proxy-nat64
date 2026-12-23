@@ -29,14 +29,14 @@ flowchart LR
     G -- IPv4 --> F[IPv4-only site]
 ```
 
-The proxy is a temporary measure. A timer checks whether IPv4 has returned and then removes the setup by itself.
+The proxy is a temporary measure. When IPv4 returns, `ansible-playbook ansible/ipv6-proxy.yml -e cmd=stop` removes the setup.
 
 ## How the project developed
 
 ```mermaid
-flowchart TD
+flowchart LR
     S1["1. Emergency fix<br/>Proxy and script for one service on one host"]
-    S2["2. Wider use<br/>Whole user session, LAN clients, plain HTTP, NAT64, auto-revert"]
+    S2["2. Wider use<br/>Whole user session, LAN clients, plain HTTP, NAT64"]
     S3["3. Generalization<br/>No host-specific or service-specific code"]
     S1 --> S2 --> S3
 ```

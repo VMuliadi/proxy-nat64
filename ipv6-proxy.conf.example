@@ -1,12 +1,12 @@
 # ipv6-proxy settings. Copy to ~/.config/ipv6-proxy.conf.
 # Use NAME=value or NAME="value with spaces". The file is never executed:
 # no variables, command substitution or trailing comments.
-# Check it with: ipv6-proxy check-config
+# Check it with: ansible-playbook ansible/ipv6-proxy.yml -e cmd=check-config
 # Every setting is optional. Commented lines show the defaults.
 
 # --- Proxy ---
 
-# IPv4 listen address. 'ipv6-proxy lan-on' and 'lan-off' change this line.
+# IPv4 listen address. The playbook's lan-on and lan-off change this line.
 PROXY_BIND=127.0.0.1
 #PROXY_PORT=18118
 
@@ -34,7 +34,7 @@ PROXY_BIND=127.0.0.1
 #SHUTDOWN_GRACE=10
 
 # Clients that are dropped at once, even if allowed above. Addresses or networks.
-# 'ipv6-proxy block ADDRESS' and 'unblock ADDRESS' change this line.
+# The playbook's block and unblock change this line.
 #BLOCKED_CLIENTS=
 
 # Private networks that clients may reach through the proxy. Default: none.
@@ -54,8 +54,12 @@ PROXY_BIND=127.0.0.1
 
 # --- Log file and metrics ---
 
+# 0 turns both off: no /metrics, no log file. /health stays.
+# Also set by the playbook: -e monitoring=false
+#MONITORING=1
+
 # One JSON line per connection. A plain name goes in ~/.local/state/ipv6-proxy
-# (/var/log/ipv6-proxy with --system). Empty: no file. The file records which
+# (/var/log/ipv6-proxy with system=true). Empty: no file. The file records which
 # sites each client visits.
 LOG_FILE=access.log
 # Old daily files to keep. 0 keeps all.
@@ -64,10 +68,10 @@ LOG_FILE=access.log
 # later ones are counted as "other".
 #METRICS_MAX_CLIENTS=256
 
-# --- Control script ---
+# --- Playbook ---
 
 # systemd user services to route through the proxy, separated by spaces.
-# 'on' and 'off' restart them.
+# 'start' and 'stop' restart them.
 #PROXY_SERVICES=""
 
 # Extra variables set to the proxy URL in those services, separated by spaces.
@@ -80,8 +84,3 @@ LOG_FILE=access.log
 # Reachability test. CHECK_URL must be reachable over both IPv4 and IPv6.
 #CHECK_URL=https://www.google.com/
 #CHECK_URL_V4ONLY=https://github.com/
-
-# Auto-revert after this many consecutive checks with IPv4 up
-#WATCH_NEEDED=3
-# Keep the proxy for LAN clients until none was seen for this many hours
-#DRAIN_HOURS=24

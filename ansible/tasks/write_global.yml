@@ -1,0 +1,55 @@
+---
+- name: Create the folders
+  ansible.builtin.file:
+    path: "{{ item | dirname }}"
+    state: directory
+    mode: "{{ '0755' if system_mode else ('0700' if item == environment_d else omit) }}"
+  loop: ["{{ environment_d }}", "{{ shell_env }}"]
+
+# A new file has umask permissions for a moment. This one is in a folder that
+# others may read, so it must exist before a password goes in.
+- name: Create the shell file, unless there is one
+  ansible.builtin.copy:
+    dest: "{{ shell_env }}"
+    content: ""
+    mode: "{{ env_mode }}"
+    force: false
+
+- name: Write the environment.d file
+  ansible.builtin.copy:
+    dest: "{{ environment_d }}"
+    mode: "{{ env_mode }}"
+    content: |
+      # TEMPORARY: IPv4 WAN outage. Managed by ipv6-proxy.
+      {% for name, value in proxy_env.items() %}
+      {{ name }}={{ value }}
+      {% endfor %}
+  no_log: true
+
+- name: Write the shell file
+  ansible.builtin.copy:
+    dest: "{{ shell_env }}"
+    mode: "{{ env_mode }}"
+    content: |
+      {% for name, value in proxy_env.items() %}
+      export {{ name }}='{{ value | replace("'", "'\\''") }}'
+      {% endfor %}
+  no_log: true
+
+- name: Reload the systemd manager
+  ansible.builtin.command:
+    argv: "{{ systemctl + ['daemon-reload'] }}"
+  changed_when: true
+
+# Read from the file, so a password never appears in the process list.
+- name: Import the variables into the systemd manager
+  ansible.builtin.shell: >-
+    . {{ shell_env | quote }} &&
+    {{ systemctl | join(' ') }} import-environment {{ proxy_var_names | join(' ') }}
+  changed_when: true
+
+- name: Say how to use it
+  ansible.builtin.debug:
+    msg:
+      - "global proxy on: {{ environment_d }}, {{ shell_env }}, systemd manager env"
+      - "shells: run '. {{ shell_env }}' (existing shells and services keep the old environment until restarted)"

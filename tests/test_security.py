@@ -128,9 +128,9 @@ class ScriptAuth(Sandbox):
 
     def test_refuses_readable_settings_file(self):
         self.write_conf(0o644)
-        result = self.run_script("on")
-        self.assertEqual(result.returncode, 1)
-        self.assertIn("chmod 600", result.stderr)
+        result = self.run_play("on")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("chmod 600", result.stdout)
 
     def test_exempt_host_gets_no_password(self):
         self.write_conf()

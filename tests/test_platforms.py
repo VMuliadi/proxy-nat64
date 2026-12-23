@@ -16,20 +16,20 @@ class SystemMode(Sandbox):
         (self.root / "etc").mkdir(parents=True)
         self.conf = self.root / "etc/ipv6-proxy.conf"
 
-    def system(self, *args, **env):
-        return self.run_script("--system", *args, IPV6_PROXY_ROOT=str(self.root), **env)
+    def system(self, action, extra=None):
+        return self.run_play(action, {"system": True, "proxy_root": str(self.root), **(extra or {})})
 
     def test_on_and_off_use_system_units(self):
         self.conf.write_text("PROXY_SERVICES=foo\n")
         result = self.system("on")
-        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.returncode, 0, result.stdout)
         dropin = self.root / "etc/systemd/system/foo.service.d/ipv6-proxy.conf"
         profile = self.root / "etc/profile.d/ipv6-proxy.sh"
         self.assertTrue(dropin.exists())
         self.assertIn("export HTTPS_PROXY='http://127.0.0.1:18118'", profile.read_text())
         self.assertEqual(profile.stat().st_mode & 0o777, 0o644)
         self.assertNotIn("--user", self.calls())
-        self.assertEqual(self.system("off", "--force").returncode, 0)
+        self.assertEqual(self.system("off", {"force": True}).returncode, 0)
         self.assertFalse(dropin.exists())
         self.assertFalse(profile.exists())
         self.assertFalse((self.home / ".config/environment.d").exists())
@@ -38,14 +38,23 @@ class SystemMode(Sandbox):
         self.conf.write_text("PROXY_AUTH=a:b\nPROXY_AUTH_EXEMPT=\n")
         self.conf.chmod(0o600)
         result = self.system("on")
-        self.assertEqual(result.returncode, 1)
-        self.assertIn("PROXY_AUTH_EXEMPT", result.stderr)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("PROXY_AUTH_EXEMPT", result.stdout)
+
+    def test_bad_root_folder_is_refused(self):
+        for variables in ({"system": True, "proxy_root": "/"},
+                          {"system": True, "proxy_root": "relative"},
+                          {"proxy_root": str(self.root)}):
+            with self.subTest(variables=variables):
+                result = self.run_play("clients", variables)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("proxy_root", result.stdout)
 
     @unittest.skipIf(os.geteuid() == 0, "running as root")
     def test_needs_root(self):
-        result = self.run_script("--system", "status")
-        self.assertEqual(result.returncode, 1)
-        self.assertIn("root", result.stderr)
+        result = self.run_play("status", {"system": True})
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("must be run as root", result.stdout)
 
 
 class SystemInstall(Sandbox):
@@ -56,7 +65,7 @@ class SystemInstall(Sandbox):
             result = subprocess.run(["make", target, f"DESTDIR={dest}"], cwd=ROOT,
                                     env=self.env(), capture_output=True, text=True, check=False)
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual((dest / "usr/local/bin/ipv6-proxy").exists(),
+            self.assertEqual((dest / "usr/local/bin/ipv6-connect-proxy.py").exists(),
                              target == "install-system")
         self.assertTrue((dest / "etc/ipv6-proxy.conf").exists())
 

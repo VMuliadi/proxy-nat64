@@ -141,25 +141,25 @@ class Edit(unittest.TestCase):
 class Commands(Sandbox):
     def test_block_unblock_writes_file_and_reloads(self):
         self.conf.write_text("# mine\nPROXY_PORT=19000\n")
-        self.ok("block", "192.168.1.50")
+        self.ok("block", {"address": "192.168.1.50"})
         self.assertIn("BLOCKED_CLIENTS=192.168.1.50\n", self.conf.read_text())
         self.assertIn("reload ipv6-connect-proxy.service", self.calls())
         self.assertIn("192.168.1.50/32", self.ok("clients"))
-        self.ok("unblock", "192.168.1.50")
+        self.ok("unblock", {"address": "192.168.1.50"})
         self.assertIn("BLOCKED_CLIENTS=\n", self.conf.read_text())
         self.assertIn("# mine", self.conf.read_text())
 
     def test_allow_and_disallow(self):
-        self.ok("allow", "203.0.113.0/24")
+        self.ok("allow", {"address": "203.0.113.0/24"})
         self.assertIn("203.0.113.0/24", self.conf.read_text())
-        self.ok("disallow", "203.0.113.0/24")
+        self.ok("disallow", {"address": "203.0.113.0/24"})
         self.assertNotIn("203.0.113.0/24", self.conf.read_text())
 
     def test_refused_change_leaves_file_alone(self):
         self.conf.write_text("ALLOWED_CLIENTS=10.0.0.0/8\n")
-        for args in (("block", "127.0.0.1"), ("disallow", "10.0.0.0/8"), ("block",)):
-            with self.subTest(args=args):
-                self.assertNotEqual(self.run_script(*args).returncode, 0)
+        for action, address in (("block", "127.0.0.1"), ("disallow", "10.0.0.0/8"), ("block", "")):
+            with self.subTest(action=action, address=address):
+                self.assertNotEqual(self.run_play(action, {"address": address}).returncode, 0)
                 self.assertEqual(self.conf.read_text(), "ALLOWED_CLIENTS=10.0.0.0/8\n")
 
 

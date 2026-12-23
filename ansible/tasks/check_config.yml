@@ -1,0 +1,93 @@
+---
+- name: Check the service and variable names
+  ansible.builtin.assert:
+    that:
+      - proxy_services | reject('match', '^[A-Za-z0-9:_.@\\-]+$') | list | length == 0
+    fail_msg: "PROXY_SERVICES: not a unit name: {{ proxy_services | join(' ') }}"
+    quiet: true
+  register: names_ok
+  ignore_errors: true
+
+- name: Check the variable names
+  ansible.builtin.assert:
+    that:
+      - proxy_service_vars | reject('match', '^[A-Za-z_][A-Za-z0-9_]*$') | list | length == 0
+    fail_msg: "PROXY_SERVICE_VARS: not a variable name: {{ proxy_service_vars | join(' ') }}"
+    quiet: true
+  register: vars_ok
+  ignore_errors: true
+
+# A quote would end the value in a unit file and add variables of its own.
+- name: Check the no-proxy list
+  ansible.builtin.assert:
+    that: no_proxy_list is match('^[][A-Za-z0-9.,:/_* -]*$')
+    fail_msg: "NO_PROXY_LIST: only names, addresses and networks, separated by commas"
+    quiet: true
+  register: no_proxy_ok
+  ignore_errors: true
+
+- name: Check the URLs
+  ansible.builtin.assert:
+    that: item.value is match('^https?://[^ ]+$')
+    fail_msg: "{{ item.name }}: must be an http:// or https:// URL: {{ item.value }}"
+    quiet: true
+  loop:
+    - {name: CHECK_URL, value: "{{ check_url }}"}
+    - {name: CHECK_URL_V4ONLY, value: "{{ check_url_v4only }}"}
+  register: urls_ok
+  ignore_errors: true
+
+- name: Look at the settings file
+  ansible.builtin.stat:
+    path: "{{ config_file }}"
+    follow: true
+  register: config_stat
+
+- name: Check that a password is private
+  ansible.builtin.assert:
+    that: not (config_stat.stat.rgrp or config_stat.stat.roth)
+    fail_msg: "PROXY_AUTH: {{ config_file }} is readable by other users; run: chmod 600 {{ config_file }}"
+    quiet: true
+  when: auth_on | bool
+  register: private_ok
+  ignore_errors: true
+
+- name: Check the proxy settings
+  ansible.builtin.command:
+    argv: "{{ proxy_cli + ['--check-config'] }}"
+  register: proxy_ok
+  changed_when: false
+  failed_when: false
+
+- name: Show proxy setting errors
+  ansible.builtin.debug:
+    msg: "{{ proxy_ok.stderr_lines }}"
+  when: proxy_ok.rc != 0
+
+- name: Check that local programs need no password
+  when: system_mode and auth_on | bool and proxy_ok.rc == 0
+  block:
+    - name: Read the local proxy URL
+      ansible.builtin.command:
+        argv: "{{ proxy_cli + ['--local-proxy-url'] }}"
+      register: local_url
+      changed_when: false
+      no_log: true
+    - name: Refuse a password in system files
+      ansible.builtin.assert:
+        that: "'@' not in local_url.stdout"
+        fail_msg: "PROXY_AUTH_EXEMPT: system=true needs this host's address (127.0.0.0/8) in it"
+        quiet: true
+
+- name: Stop if any setting is wrong
+  ansible.builtin.assert:
+    that:
+      - names_ok is succeeded
+      - vars_ok is succeeded
+      - no_proxy_ok is succeeded
+      - urls_ok is succeeded
+      - private_ok is skipped or private_ok is succeeded
+      - proxy_ok.rc == 0
+    fail_msg: "not changed: fix the settings in {{ config_file }}"
+    success_msg: settings ok
+    quiet: "{{ proxy_action != 'check-config' }}"

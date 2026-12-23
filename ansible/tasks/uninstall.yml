@@ -1,0 +1,35 @@
+---
+- name: Choose the folders
+  ansible.builtin.include_tasks: paths.yml
+
+- name: Look for the installed unit
+  ansible.builtin.stat:
+    path: "{{ unit_dir }}/{{ proxy_unit }}"
+  register: installed_unit
+
+- name: Turn the proxy off first
+  ansible.builtin.include_tasks: "off.yml"
+  vars:
+    skip_ipv4_check: true    # not 'force': an extra variable would override it
+  when: installed_unit.stat.exists and not root_dir
+
+- name: Remove earlier versions
+  ansible.builtin.include_tasks: remove_old.yml
+
+- name: Remove the program and the unit
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - "{{ bin_dir }}/ipv6-connect-proxy.py"
+    - "{{ unit_dir }}/{{ proxy_unit }}"
+
+- name: Reload units
+  ansible.builtin.command:
+    argv: "{{ systemctl + ['daemon-reload'] }}"
+  when: not root_dir
+  changed_when: true
+
+- name: Say what is kept
+  ansible.builtin.debug:
+    msg: "kept: {{ config_file }} and the log files"

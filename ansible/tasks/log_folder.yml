@@ -1,0 +1,9 @@
+---
+# The unit can only write here, so the folder must exist before the proxy starts.
+# In system mode systemd creates /var/log/ipv6-proxy.
+- name: Create the log folder
+  ansible.builtin.file:
+    path: "{{ home_dir }}/.local/state/ipv6-proxy"
+    state: directory
+    mode: "0700"
+  when: not system_mode

@@ -31,7 +31,7 @@ import sys
 import time
 from urllib.parse import quote, urlsplit
 
-VERSION = "0.7.0"
+VERSION = "0.1.0"
 
 REJECT_LOG_INTERVAL = 60  # log a rejected client at most once per this many s
 NAT64_MAX_ADDRS = 2       # IPv4 addresses per host to try through NAT64
@@ -63,7 +63,7 @@ DIAL_TIMEOUT = V4_TIMEOUT = V4_DOWN_TTL = NAT64_TIMEOUT = NAT64_DOWN_TTL = SHUTD
 ALLOWED_PORTS = MAX_CONNECTIONS = MAX_PER_CLIENT = IDLE_TIMEOUT = None
 PROXY_AUTH = PROXY_AUTH_EXEMPT = None
 LISTEN6 = NAT64_AUTO = None
-LOG_FILE = LOG_KEEP_DAYS = METRICS_MAX_CLIENTS = None
+LOG_FILE = LOG_KEEP_DAYS = METRICS_MAX_CLIENTS = MONITORING = None
 BLOCKED_CLIENTS = None
 
 
@@ -161,7 +161,11 @@ def configure(env):
     values["LISTEN6"] = bind6
     words = [w.strip() for w in env.get("NAT64_PREFIXES", DEFAULT_NAT64).split(",")]
     values["NAT64_AUTO"] = "auto" in words
-    log_file = env.get("LOG_FILE", "").strip()            # empty: no file
+    monitoring = env.get("MONITORING", "").strip() or "1"   # 0: no /metrics, no log file
+    if monitoring not in ("0", "1"):
+        errors.append(f"MONITORING: not 0 or 1: {monitoring!r}")
+    values["MONITORING"] = monitoring != "0"
+    log_file = env.get("LOG_FILE", "").strip() if values["MONITORING"] else ""   # empty: no file
     if log_file:
         log_file = log_path(log_file, env)
         if log_file.endswith(os.sep) or os.path.isdir(log_file):
@@ -415,7 +419,7 @@ def client_ok(ip):
     return not client_blocked(ip) and any(a in n for n in ALLOWED_CLIENTS)
 
 def read_settings(path):
-    """NAME=value lines of the settings file, read the way systemd and the script do."""
+    """NAME=value lines of the settings file, read the way systemd does."""
     values = {}
     with open(path, encoding="utf-8") as f:
         for line in f:
@@ -763,6 +767,8 @@ def health():
 
 def local_answer(path):
     """The reply to GET /health or GET /metrics."""
+    if path == "/metrics" and not MONITORING:
+        return http_error("404 Not Found")
     if path == "/health":
         body, kind = json.dumps(health()).encode(), "application/json"
     else:
@@ -1005,6 +1011,54 @@ async def serve():
     if access_log:
         access_log.close()
 
+# Every name a settings file may contain: the proxy's own and the playbook's.
+FILE_SETTINGS = frozenset("""PROXY_BIND PROXY_PORT ALLOWED_CLIENTS ALLOWED_DESTINATIONS
+    NAT64_PREFIXES DIAL_TIMEOUT V4_TIMEOUT V4_DOWN_TTL NAT64_TIMEOUT NAT64_DOWN_TTL
+    SHUTDOWN_GRACE PROXY_SERVICES PROXY_SERVICE_VARS NO_PROXY_LIST CHECK_URL CHECK_URL_V4ONLY
+    ALLOWED_PORTS MAX_CONNECTIONS MAX_PER_CLIENT IDLE_TIMEOUT PROXY_AUTH PROXY_AUTH_EXEMPT
+    PROXY_BIND6 LOG_FILE LOG_KEEP_DAYS METRICS_MAX_CLIENTS BLOCKED_CLIENTS MONITORING""".split())
+
+
+def read_settings_file(path):
+    """The file's settings. It is parsed, never executed, the way systemd reads an
+    EnvironmentFile: NAME=value or NAME="value". '$' and '#' are ordinary characters."""
+    values = {}
+    errors = []
+    try:
+        with open(path, encoding="utf-8", errors="surrogateescape") as f:
+            lines = f.read().split("\n")
+    except FileNotFoundError:
+        return values, errors
+    for number, line in enumerate(lines, 1):
+        line = line.strip()
+        if not line or line[0] in "#;":
+            continue
+        m = re.fullmatch(r"([A-Za-z_][A-Za-z0-9_]*)=(.*)", line)
+        if not m:
+            errors.append(f"{path} line {number}: not NAME=value")
+            continue
+        name, value = m[1], m[2]
+        if len(value) > 1 and value[0] == value[-1] and value[0] in "\"'":
+            value = value[1:-1]
+        if name not in FILE_SETTINGS:
+            print(f"{path} line {number}: unknown setting {name} (ignored)", file=sys.stderr)
+            continue
+        values[name] = value
+    return values, errors
+
+
+def dump_settings(values, env):
+    """What the playbook needs, as JSON. Works with invalid settings, so 'off' always can."""
+    out = {name: value for name, value in values.items() if name != "PROXY_AUTH"}
+    pair = values.get("PROXY_AUTH", "").split(",")[0].strip()
+    out["auth"] = bool(values.get("PROXY_AUTH"))
+    out["auth_header"] = "Basic " + base64.b64encode(pair.encode()).decode() if pair else ""
+    off = values.get("MONITORING", "").strip() == "0"
+    log_file = "" if off else values.get("LOG_FILE", "").strip()
+    out["log_path"] = log_path(log_file, env) if log_file else ""
+    return json.dumps(out)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(
         prog="ipv6-connect-proxy.py",
@@ -1013,7 +1067,7 @@ def main(argv=None):
                     "DIAL_TIMEOUT, V4_TIMEOUT, V4_DOWN_TTL, NAT64_TIMEOUT, NAT64_DOWN_TTL, "
                     "SHUTDOWN_GRACE, ALLOWED_PORTS, MAX_CONNECTIONS, MAX_PER_CLIENT, IDLE_TIMEOUT, "
                     "PROXY_AUTH, PROXY_AUTH_EXEMPT, PROXY_BIND6, LOG_FILE, LOG_KEEP_DAYS, "
-                    "METRICS_MAX_CLIENTS, BLOCKED_CLIENTS. SIGHUP re-reads the client lists from "
+                    "METRICS_MAX_CLIENTS, MONITORING, BLOCKED_CLIENTS. SIGHUP re-reads the client lists from "
                     "CLIENT_LISTS_FILE. See ipv6-proxy.conf.example.")
     parser.add_argument("--version", action="version", version=VERSION)
     parser.add_argument("--check-config", action="store_true",
@@ -1026,9 +1080,26 @@ def main(argv=None):
                         help="print a client list with one entry added or removed, and exit")
     parser.add_argument("--show-lists", action="store_true",
                         help="print both client lists and exit")
+    parser.add_argument("--config", metavar="FILE",
+                        help="take the settings from this file instead of the environment")
+    parser.add_argument("--dump-settings", action="store_true",
+                        help="with --config: print the file's settings as JSON and exit")
     args = parser.parse_args(argv)
+    env = os.environ
+    if args.config:
+        values, errors = read_settings_file(args.config)
+        env = {k: v for k, v in os.environ.items() if k not in FILE_SETTINGS}
+        env.update(values)
+        if args.dump_settings:
+            print(dump_settings(values, env))
+            return
+        if errors:
+            print("\n".join(errors), file=sys.stderr)
+            sys.exit(1)
+    elif args.dump_settings:
+        parser.error("--dump-settings needs --config")
     try:
-        configure(os.environ)
+        configure(env)
     except ConfigError as e:
         for message in e.args:
             print(message, file=sys.stderr)

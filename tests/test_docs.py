@@ -22,9 +22,9 @@ class Example(Sandbox):
         text = (ROOT / "ipv6-proxy.conf.example").read_text()
         self.conf.write_text(re.sub(r"(?m)^#(?=[A-Z0-9_]+=)", "", text))
         self.conf.chmod(0o600)
-        result = self.run_script("check-config")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertNotIn("unknown setting", result.stderr)
+        result = self.run_play("check-config")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertNotIn("unknown setting", result.stdout)
 
 
 if __name__ == "__main__":
