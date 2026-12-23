@@ -1,6 +1,7 @@
 # ipv6-proxy settings. Copy to ~/.config/ipv6-proxy.conf.
-# Read by both systemd and bash: use NAME=value or NAME="value with spaces",
-# without variables, command substitution or trailing comments.
+# Use NAME=value or NAME="value with spaces". The file is never executed:
+# no variables, command substitution or trailing comments.
+# Check it with: ipv6-proxy check-config
 # Every setting is optional. Commented lines show the defaults.
 
 # --- Proxy ---
@@ -9,14 +10,35 @@
 PROXY_BIND=127.0.0.1
 #PROXY_PORT=18118
 
-# Networks that may use the proxy. There is no other authentication.
+# Also listen on this IPv6 address. Needs an IPv6 network in ALLOWED_CLIENTS.
+#PROXY_BIND6=
+
+# Networks that may use the proxy.
 #ALLOWED_CLIENTS=127.0.0.0/8,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,100.64.0.0/10
+
+# Optional password, off when empty. user:password pairs separated by commas,
+# without spaces, quotes or backslashes. This file must then be mode 600.
+#PROXY_AUTH=
+# Clients that never need a password. Empty: everyone needs one.
+#PROXY_AUTH_EXEMPT=127.0.0.0/8,::1/128
+
+# Destination ports that may be reached: numbers and ranges, or * for all.
+#ALLOWED_PORTS=80,443
+
+# Limits, 0 disables
+#MAX_CONNECTIONS=512
+#MAX_PER_CLIENT=128
+# Close a connection after this many silent seconds
+#IDLE_TIMEOUT=600
+# Seconds open connections get to finish when the proxy stops
+#SHUTDOWN_GRACE=10
 
 # Private networks that clients may reach through the proxy. Default: none.
 #ALLOWED_DESTINATIONS=
 
 # NAT64 gateways (/96), tried in order for IPv4-only sites while IPv4 is down.
 # The defaults are run by third parties. Set to empty to disable NAT64.
+# Add the word auto to use the network's own gateway first, if it has one.
 #NAT64_PREFIXES=2001:67c:2960:6464::/96,2a01:4f9:c010:3f02:64::/96
 
 # Timeouts in seconds

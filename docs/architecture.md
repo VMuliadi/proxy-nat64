@@ -37,7 +37,9 @@ The proxy resolves the host name, removes refused addresses, and tries the rest 
 
 ```mermaid
 flowchart TD
-    R[Request for a host] --> DNS[Resolve host name]
+    R[Request for a host] --> PORT{"Port in ALLOWED_PORTS?"}
+    PORT -- no --> E403
+    PORT -- yes --> DNS[Resolve host name]
     DNS --> BL{"Address allowed?"}
     BL -- "no address allowed" --> E403[403 Forbidden]
     BL -- yes --> V6{"Direct IPv6 connects?<br/>10 s limit"}
@@ -122,14 +124,26 @@ Three checks in a row prevent a revert when IPv4 is only briefly back. The check
 flowchart LR
     C[Client] --> A{"IP in ALLOWED_CLIENTS?"}
     A -- no --> X[Connection closed]
-    A -- yes --> B{"Destination global, or in<br/>ALLOWED_DESTINATIONS?"}
+    A -- yes --> L{"Under the<br/>connection limits?"}
+    L -- no --> R503[503]
+    L -- yes --> P{"Password needed<br/>and valid?"}
+    P -- "needed, not valid" --> R407[407]
+    P -- "valid or not needed" --> Q{"Port allowed?"}
+    Q -- no --> F
+    Q -- yes --> B{"Destination global, or in<br/>ALLOWED_DESTINATIONS?"}
     B -- no --> F[403 Forbidden]
     B -- yes --> O[Connect]
 ```
 
-There is no user authentication. See [Security](../README.md#security).
+The password step applies only when `PROXY_AUTH` is set. A private IPv4 address wrapped in a NAT64 address is judged by the IPv4 address. See [SECURITY.md](../SECURITY.md).
+
+## Protocols and limits
+
+One port serves HTTP `CONNECT`, plain HTTP, SOCKS5 and `GET /health`; the first byte tells SOCKS5 apart. A silent connection is closed after `IDLE_TIMEOUT`. When stopped, the proxy refuses new connections and gives open ones `SHUTDOWN_GRACE` seconds. With `auto` in `NAT64_PREFIXES` the proxy looks up `ipv4only.arpa` and tries the network's own gateway first.
 
 ## Files created at run time
+
+Paths are for user mode. With `--system` they are under `/etc`, `/run`, `/var/lib/ipv6-proxy` and `/var/log/ipv6-proxy`.
 
 | Path | Purpose | Removed by |
 | --- | --- | --- |

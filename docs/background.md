@@ -54,7 +54,7 @@ The last step made these changes:
 
 ## Limits
 
-- Only HTTP and HTTPS through a proxy are covered. UDP, QUIC, ping, and programs that ignore proxy settings are not.
+- Only TCP through a proxy (HTTP, HTTPS, SOCKS5) is covered. UDP, QUIC, ping, and programs that ignore proxy settings are not.
 - The host needs working IPv6 and a DNS resolver it can reach without IPv4.
 - IPv4-only sites depend on a NAT64 gateway. The default gateways are third-party services with no guarantee of speed or availability.
 

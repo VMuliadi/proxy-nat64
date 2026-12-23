@@ -1,6 +1,6 @@
 # ipv6-proxy
 
-IPv6-first HTTP proxy for a Linux host whose IPv4 WAN is down, plus a script that switches it on and off through systemd user units.
+IPv6-first HTTP and SOCKS5 proxy for a Linux host whose IPv4 WAN is down, plus a script that switches it on and off through systemd units.
 
 Clients that only speak IPv4, or that need IPv4-only sites, connect to the proxy. It dials out over IPv6, falls back to IPv4, and reaches IPv4-only destinations through public NAT64 gateways while IPv4 is down.
 
@@ -12,6 +12,9 @@ Clients that only speak IPv4, or that need IPv4-only sites, connect to the proxy
 | `ipv6-proxy` | Bash control script: enable, disable, status, auto-revert, interactive menu. |
 | `ipv6-proxy.conf.example` | All settings with their defaults. |
 | `systemd/ipv6-connect-proxy.service` | User unit that runs the proxy. |
+| `systemd/system/` | Units for system-wide mode. |
+| `contrib/macos/` | `launchd` sample. |
+| `tests/`, `Makefile` | `make test`, `make lint`, `make install`. |
 | `systemd/ipv6-proxy-watch.service`, `.timer` | Auto-revert check, every 5 minutes. |
 
 ## How it works
@@ -24,7 +27,7 @@ For each request the proxy resolves the host and tries, in order:
 2. **`v4`**: direct IPv4, 3 s timeout. After a timeout or unreachable error, IPv4 is skipped for 60 s.
 3. **`nat64`**: for IPv4 addresses that could not be reached directly, each gateway in `NAT64_PREFIXES`, 5 s timeout. A failed gateway is skipped for 60 s.
 
-`https://` uses `CONNECT` tunnels. Plain `http://` requests are forwarded, one request per connection.
+`https://` uses `CONNECT` tunnels. Plain `http://` requests are forwarded, one request per connection. SOCKS5 `CONNECT` works on the same port; SOCKS UDP and `BIND` do not.
 
 Each connection logs one line to stdout with the client, target, route, byte counts, duration and result.
 
@@ -35,15 +38,12 @@ Each connection logs one line to stdout with the client, target, route, byte cou
 - `bash`, `curl`, and `ss` (iproute2)
 - Working IPv6 connectivity
 
+Without systemd only the proxy itself runs: see [without systemd](docs/without-systemd.md).
+
 ## Install
 
 ```bash
-install -Dm755 ipv6-connect-proxy.py ~/.local/bin/ipv6-connect-proxy.py
-install -Dm755 ipv6-proxy ~/.local/bin/ipv6-proxy
-mkdir -p ~/.config/systemd/user
-install -m644 systemd/* ~/.config/systemd/user/
-cp -n ipv6-proxy.conf.example ~/.config/ipv6-proxy.conf
-systemctl --user daemon-reload
+make install
 ```
 
 The examples below assume `~/.local/bin` is in your `PATH`.
@@ -66,6 +66,9 @@ ipv6-proxy status
 | `global-off` | Remove the user-wide proxy variables. The proxy keeps running. |
 | `lan-on` | Listen on `0.0.0.0`, for clients in `ALLOWED_CLIENTS`. |
 | `lan-off` | Listen on `127.0.0.1` only. |
+| `check-config` | Validate the settings file. |
+| `--system COMMAND` | As root: the same commands for system services. |
+| `--help`, `--version` | Help and version. |
 | `watch` | Run one auto-revert check. Normally run by the timer. |
 | `status` | Show state and test connectivity. |
 | `-i`, `--interactive` | Open the menu. |
@@ -96,21 +99,56 @@ Each service gets a temporary drop-in with the standard proxy variables. `off` r
 PROXY_SERVICE_VARS="MYBOT_PROXY_URL"
 ```
 
+### Password
+
+Off by default. To require one from LAN clients:
+
+```sh
+PROXY_AUTH=alice:a-long-random-password
+```
+
+Then `chmod 600 ~/.config/ipv6-proxy.conf`, run `ipv6-proxy on`, and use `http://alice:PASSWORD@HOST:18118` on the client. Programs on the host itself need no password (`PROXY_AUTH_EXEMPT`).
+
+### SOCKS5 and health
+
+```bash
+curl --socks5-hostname 127.0.0.1:18118 https://www.google.com/
+curl --noproxy '*' http://127.0.0.1:18118/health
+```
+
+`/health` returns the version, open connections, counts per route and the state of each NAT64 gateway, as JSON.
+
+### System-wide mode
+
+```bash
+sudo make install-system
+sudo ipv6-proxy --system on
+```
+
+This uses `/etc/ipv6-proxy.conf` and system units, and routes system services in `PROXY_SERVICES`. The proxy runs under a temporary unprivileged account. System mode has not been tested on a real system, only with stand-ins.
+
 ### Auto-revert
 
 After 3 consecutive checks with IPv4 up, the watch timer runs `off --force` and writes a report to `~/.local/state/ipv6-proxy/revert.log`. If a non-loopback client used the proxy in the last 24 hours, the proxy stays up until 24 hours pass without one. A manual `off` stops it immediately.
 
 ## Configuration
 
-Settings are read from `~/.config/ipv6-proxy.conf`. All are optional. [ipv6-proxy.conf.example](ipv6-proxy.conf.example) lists them with their defaults.
+Settings are read from `~/.config/ipv6-proxy.conf` (`/etc/ipv6-proxy.conf` with `--system`). All are optional. [ipv6-proxy.conf.example](ipv6-proxy.conf.example) lists them with their defaults.
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
 | `PROXY_BIND` | `127.0.0.1` | IPv4 listen address. IPv6 addresses are refused. Set by `lan-on` and `lan-off`. |
 | `PROXY_PORT` | `18118` | Listen port. |
+| `PROXY_BIND6` | none | Also listen on this IPv6 address. |
+| `PROXY_AUTH` | none | `user:password` pairs. Empty turns authentication off. |
+| `PROXY_AUTH_EXEMPT` | loopback | Clients that need no password. |
+| `ALLOWED_PORTS` | `80,443` | Destination ports, ranges, or `*`. |
+| `MAX_CONNECTIONS`, `MAX_PER_CLIENT` | `512`, `128` | Connection limits. `0` disables. |
+| `IDLE_TIMEOUT` | `600` | Seconds of silence before a connection is closed. `0` disables. |
+| `SHUTDOWN_GRACE` | `10` | Seconds open connections get when the proxy stops. |
 | `ALLOWED_CLIENTS` | loopback, RFC 1918 ranges, `100.64.0.0/10` | Networks that may use the proxy. |
 | `ALLOWED_DESTINATIONS` | none | Non-global networks that clients may reach through the proxy. |
-| `NAT64_PREFIXES` | two public gateways | Comma-separated `/96` gateways, tried in order. Empty disables NAT64. |
+| `NAT64_PREFIXES` | two public gateways | Comma-separated `/96` gateways, tried in order. Empty disables NAT64. The word `auto` adds the network's own gateway, found through DNS64. |
 | `DIAL_TIMEOUT`, `V4_TIMEOUT`, `NAT64_TIMEOUT` | `10`, `3`, `5` | Connect timeouts in seconds. |
 | `V4_DOWN_TTL`, `NAT64_DOWN_TTL` | `60`, `60` | Seconds to skip a failed route. |
 | `PROXY_SERVICES` | none | systemd user services to route through the proxy. |
@@ -129,10 +167,13 @@ PROXY_PORT=8080 python3 ipv6-connect-proxy.py
 
 ## Security
 
-- The proxy has no authentication. Access control is the client IP allowlist only.
+- Clients are limited by IP address. A password is optional and travels unencrypted.
+- Only destination ports 80 and 443 are allowed unless you change `ALLOWED_PORTS`.
 - It listens on the local host only until you run `lan-on`.
 - Private, loopback, link-local, CGNAT (`100.64.0.0/10`) and other non-global destinations are refused with `403`, unless listed in `ALLOWED_DESTINATIONS`.
 - The default NAT64 gateways are run by third parties. They can see destination addresses and any unencrypted traffic sent through them. Set `NAT64_PREFIXES` to empty, or to your own gateway, to avoid this.
+
+See [SECURITY.md](SECURITY.md) for limits and how to report a problem.
 
 ## License
 

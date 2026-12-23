@@ -44,7 +44,7 @@ The proxy listens on the local host only. To let other machines use it:
 ipv6-proxy lan-on
 ```
 
-The proxy has no authentication. Limit `ALLOWED_CLIENTS` to your own networks. If a firewall is active, allow the port from your LAN only. For example, with `ufw`, adjusting the subnet:
+Limit `ALLOWED_CLIENTS` to your own networks, and consider a password: see [Password](README.md#password). If a firewall is active, allow the port from your LAN only. For example, with `ufw`, adjusting the subnet:
 
 ```bash
 sudo ufw allow from 192.168.1.0/24 to any port 18118 proto tcp
@@ -84,7 +84,18 @@ User services normally stop at logout and start at login. To keep the proxy runn
 sudo loginctl enable-linger "$USER"
 ```
 
+## System-wide instead
+
+```bash
+sudo make install-system
+sudo ipv6-proxy --system on
+```
+
+Remove with `sudo make uninstall-system`.
+
 ## Upgrade
+
+Before upgrading from 0.2.0 or earlier: only ports 80 and 443 are now allowed. Set `ALLOWED_PORTS` if your programs use others.
 
 Repeat step 2 from the new version, then:
 
@@ -111,6 +122,9 @@ unset HTTPS_PROXY https_proxy HTTP_PROXY http_proxy NO_PROXY no_proxy NODE_USE_E
 | Symptom | Cause and fix |
 | --- | --- |
 | `could not restart NAME` | A service in `PROXY_SERVICES` does not exist or fails to start. Check its journal. |
+| `407` | The client sent no password or a wrong one. See `PROXY_AUTH`. |
+| `403` on an unusual port | The port is not in `ALLOWED_PORTS`. |
+| `503` | A connection limit was reached. |
 | Log says `rejected client` | The client IP is not in `ALLOWED_CLIENTS`. |
 | `403 Forbidden` | The destination is a private or local address. Add it to `NO_PROXY` on the client, or to `ALLOWED_DESTINATIONS`. |
 | `502 Bad Gateway` | No route worked. The log line contains the error. |

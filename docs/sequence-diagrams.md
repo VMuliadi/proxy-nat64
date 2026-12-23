@@ -139,3 +139,40 @@ sequenceDiagram
         X->>M: Stop proxy and timer
     end
 ```
+
+## 7. LAN client with a password
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant C as LAN client
+    participant P as Proxy
+    participant S as Site
+    C->>P: CONNECT site:443
+    P-->>C: 407, Basic authentication required
+    C->>P: CONNECT site:443 with Proxy-Authorization
+    P->>P: Compare with PROXY_AUTH
+    P->>S: Connect by v6, v4 or nat64
+    P-->>C: 200 Connection Established
+```
+
+## 8. SOCKS5
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant C as Client
+    participant P as Proxy
+    participant S as Site
+    C->>P: Version 5, offered methods
+    P-->>C: Chosen method
+    opt Password needed
+        C->>P: User name and password
+        P-->>C: Accepted or refused
+    end
+    C->>P: CONNECT host and port
+    P->>P: Same port and destination rules as HTTP
+    P->>S: Connect by v6, v4 or nat64
+    P-->>C: Success or error code
+    C->>S: Data, passed through unread
+```
