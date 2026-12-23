@@ -38,6 +38,27 @@ Each connection logs one line to stdout with the client, target, route, byte cou
 - `bash`, `curl`, and `ss` (iproute2)
 - Working IPv6 connectivity
 
+### Dependencies
+
+No Python libraries to install: the proxy and its tests use only the standard library, so there is no `requirements.txt` and no `pip install` step.
+
+Install the system packages:
+
+```bash
+# Debian, Ubuntu, Raspberry Pi OS
+sudo apt install python3 curl iproute2 make
+
+# Fedora
+sudo dnf install python3 curl iproute make
+```
+
+For development only, `make lint` also needs `ruff` and `shellcheck`:
+
+```bash
+sudo apt install shellcheck pipx   # Fedora: sudo dnf install ShellCheck pipx
+pipx install ruff
+```
+
 Without systemd only the proxy itself runs: see [without systemd](docs/without-systemd.md).
 
 ## Install
