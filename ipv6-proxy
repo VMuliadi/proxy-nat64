@@ -23,14 +23,14 @@
 # Test hooks: WATCH_FAKE_V4=up|down, WATCH_FAKE_LAN=yes|no, WATCH_DRY=1
 set -euo pipefail
 
-VERSION=0.3.0
+VERSION=0.4.0
 CONFDIR="${XDG_CONFIG_HOME:-$HOME/.config}"
 CONFIG="$CONFDIR/ipv6-proxy.conf"
 # Settings the file may contain. Those of the proxy itself are validated by the proxy.
 KNOWN="PROXY_BIND PROXY_PORT ALLOWED_CLIENTS ALLOWED_DESTINATIONS NAT64_PREFIXES DIAL_TIMEOUT
   V4_TIMEOUT V4_DOWN_TTL NAT64_TIMEOUT NAT64_DOWN_TTL SHUTDOWN_GRACE PROXY_SERVICES
   PROXY_SERVICE_VARS NO_PROXY_LIST CHECK_URL CHECK_URL_V4ONLY WATCH_NEEDED DRAIN_HOURS
-  ALLOWED_PORTS MAX_CONNECTIONS MAX_PER_CLIENT IDLE_TIMEOUT PROXY_AUTH PROXY_AUTH_EXEMPT"
+  ALLOWED_PORTS MAX_CONNECTIONS MAX_PER_CLIENT IDLE_TIMEOUT PROXY_AUTH PROXY_AUTH_EXEMPT PROXY_BIND6"
 CONFIG_ERRORS=0
 
 # The file is parsed, never executed, the same way systemd reads an EnvironmentFile:
@@ -69,6 +69,7 @@ PROXY_PORT="${PROXY_PORT:-18118}"
 PROXY_SERVICES="${PROXY_SERVICES:-}"
 PROXY_SERVICE_VARS="${PROXY_SERVICE_VARS:-}"
 PROXY_AUTH="${PROXY_AUTH:-}"
+PROXY_BIND6="${PROXY_BIND6:-}"
 NO_PROXY_LIST="${NO_PROXY_LIST:-localhost,127.0.0.1,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,100.64.0.0/10,.local,.lan,.ts.net}"
 CHECK_URL="${CHECK_URL:-https://www.google.com/}"
 CHECK_URL_V4ONLY="${CHECK_URL_V4ONLY:-https://github.com/}"
@@ -96,6 +97,17 @@ PROXY_BIN="$(dirname "$(readlink -f "$0")")/ipv6-connect-proxy.py"
 bad() {
   echo "$1: $3: '$2'" >&2
   CONFIG_ERRORS=1
+}
+
+# The proxy's /health answer, or a note that there is none.
+health() {
+  local pair=${PROXY_AUTH%%,*} header="" body
+  if [ -n "$pair" ]; then
+    pair="${pair#"${pair%%[![:space:]]*}"}"
+    header="header = \"Proxy-Authorization: Basic $(printf '%s' "$pair" | base64 -w0)\""
+  fi
+  body=$(curl --noproxy '*' -sS -m 5 -K - "http://$PROXY_HOST:$PROXY_PORT/health" <<<"$header" 2>/dev/null) || body=""
+  if [[ $body == \{* ]]; then echo "$body"; else echo "no answer"; fi
 }
 
 # Report every invalid setting; fail if there is one.
@@ -311,6 +323,10 @@ case "${1:-on}" in
     ;;
   lan-off)
     set_config PROXY_BIND 127.0.0.1
+    if [ -n "$PROXY_BIND6" ] && [ "$PROXY_BIND6" != ::1 ]; then
+      set_config PROXY_BIND6 ""
+      echo "IPv6 listener turned off"
+    fi
     systemctl --user try-restart "$PROXY_UNIT"
     echo "proxy local-only: 127.0.0.1:$PROXY_PORT"
     ;;
@@ -378,6 +394,8 @@ case "${1:-on}" in
   status)
     echo "config:  $CONFIG ($([ -f "$CONFIG" ] && echo present || echo "absent, using defaults"))"
     echo "proxy:   $(systemctl --user is-active "$PROXY_UNIT" 2>/dev/null || true), $(systemctl --user is-enabled "$PROXY_UNIT" 2>/dev/null || true), bind $(ss -Hltn "sport = :$PROXY_PORT" 2>/dev/null | awk 'NR==1{print $4}')"
+    [ -z "$PROXY_BIND6" ] || echo "ipv6:    also listening for clients on [$PROXY_BIND6]:$PROXY_PORT"
+    echo "health:  $(health)"
     echo "auth:    $([ -n "$PROXY_AUTH" ] && echo on || echo off)"
     echo "watch:   timer $(systemctl --user is-active "$WATCH_TIMER" 2>/dev/null || true)"
     [ -f "$DRAIN_FLAG" ] && echo "drain:   proxy kept for LAN clients ($DRAIN_FLAG)"

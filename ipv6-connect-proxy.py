@@ -1,16 +1,17 @@
 #!/usr/bin/env python3
-"""IPv6-first HTTP proxy for hosts whose IPv4 WAN is down.
-Handles https:// via CONNECT tunnels and plain http:// by forwarding absolute-form
-requests (HTTP/1.x, one request per connection, Connection: close, bodies piped
-through unparsed).
-Outbound traffic leaves over IPv6; IPv4 is only a short-timeout fallback and is remembered as down for V4_DOWN_TTL seconds
-after a network-unreachable/timeout error. While IPv4 is down, IPv4 destinations
-are reached through the public NAT64 gateways in NAT64_PREFIXES. The log route
-field is v6, v4 or nat64.
-Listens on IPv4 only (PROXY_BIND, default 127.0.0.1; IPv6 binds are refused
-because IPv6 addresses are usually public). Accepts clients only from
-ALLOWED_CLIENTS. Refuses non-global destinations except ALLOWED_DESTINATIONS.
-Logs one line per tunnel to stdout. All settings are environment variables."""
+"""IPv6-first HTTP and SOCKS5 proxy for hosts whose IPv4 WAN is down.
+
+Handles https:// via CONNECT tunnels, plain http:// by forwarding absolute-form
+requests (one request per connection), and SOCKS5 CONNECT on the same port.
+GET /health on the proxy port returns JSON state.
+Outbound traffic leaves over IPv6; IPv4 is only a short-timeout fallback and is
+remembered as down for V4_DOWN_TTL seconds after a network-unreachable or timeout
+error. While IPv4 is down, IPv4 destinations are reached through the NAT64
+gateways in NAT64_PREFIXES. The log route field is v6, v4 or nat64.
+Listens on IPv4 (PROXY_BIND, default 127.0.0.1) and, only if PROXY_BIND6 is set,
+on IPv6. Accepts clients only from ALLOWED_CLIENTS. Refuses non-global
+destinations except ALLOWED_DESTINATIONS. All settings are environment variables.
+"""
 import argparse
 import asyncio
 import base64
@@ -19,6 +20,7 @@ import errno
 import hashlib
 import hmac
 import ipaddress
+import json
 import os
 import re
 import signal
@@ -27,7 +29,7 @@ import sys
 import time
 from urllib.parse import quote, urlsplit
 
-VERSION = "0.3.0"
+VERSION = "0.4.0"
 
 REJECT_LOG_INTERVAL = 60  # log a rejected client at most once per this many s
 NAT64_MAX_ADDRS = 2       # IPv4 addresses per host to try through NAT64
@@ -38,6 +40,9 @@ DEFAULT_NAT64 = "2001:67c:2960:6464::/96,2a01:4f9:c010:3f02:64::/96"
 DEFAULT_PORTS = "80,443"
 DEFAULT_AUTH_EXEMPT = "127.0.0.0/8,::1/128"
 # Printable ASCII without space, quotes, backslash and comma.
+WELL_KNOWN_NAT64 = ipaddress.ip_network("64:ff9b::/96")
+DISCOVERY_NAME = "ipv4only.arpa"            # RFC 7050
+_DISCOVERY_V4 = (0xC00000AA, 0xC00000AB)    # 192.0.0.170 and .171
 _CRED_CHARS = re.compile(r"[!#-&(-+\--\[\]-~]+")
 
 
@@ -46,6 +51,7 @@ LISTEN = ALLOWED_CLIENTS = ALLOWED_DESTINATIONS = NAT64_PREFIXES = None
 DIAL_TIMEOUT = V4_TIMEOUT = V4_DOWN_TTL = NAT64_TIMEOUT = NAT64_DOWN_TTL = SHUTDOWN_GRACE = None
 ALLOWED_PORTS = MAX_CONNECTIONS = MAX_PER_CLIENT = IDLE_TIMEOUT = None
 PROXY_AUTH = PROXY_AUTH_EXEMPT = None
+LISTEN6 = NAT64_AUTO = None
 
 
 class ConfigError(Exception):
@@ -71,10 +77,11 @@ def configure(env):
             return default
         return value
 
-    def networks(name, default):
+    def networks(name, default, text=None):
         try:
             return [ipaddress.ip_network(n.strip())
-                    for n in env.get(name, default).split(",") if n.strip()]
+                    for n in (env.get(name, default) if text is None else text).split(",")
+                    if n.strip()]
         except ValueError as e:
             errors.append(f"{name}: {e}")
             return []
@@ -129,7 +136,19 @@ def configure(env):
     values["ALLOWED_CLIENTS"] = networks("ALLOWED_CLIENTS", DEFAULT_CLIENTS)
     # Non-global networks that clients may reach through the proxy. Empty: none.
     values["ALLOWED_DESTINATIONS"] = networks("ALLOWED_DESTINATIONS", "")
-    values["NAT64_PREFIXES"] = networks("NAT64_PREFIXES", DEFAULT_NAT64)  # empty disables
+    bind6 = env.get("PROXY_BIND6", "").strip()           # empty: no IPv6 listener
+    if bind6:
+        try:
+            ipaddress.IPv6Address(bind6)
+        except ValueError:
+            errors.append(f"PROXY_BIND6: not an IPv6 address: {bind6!r}")
+        if not any(n.version == 6 for n in values["ALLOWED_CLIENTS"]):
+            errors.append("PROXY_BIND6: needs an IPv6 network in ALLOWED_CLIENTS")
+    values["LISTEN6"] = bind6
+    words = [w.strip() for w in env.get("NAT64_PREFIXES", DEFAULT_NAT64).split(",")]
+    values["NAT64_AUTO"] = "auto" in words
+    values["NAT64_PREFIXES"] = networks(   # empty disables
+        "NAT64_PREFIXES", "", ",".join(w for w in words if w != "auto"))
     for n in values["NAT64_PREFIXES"]:
         if n.version != 6 or n.prefixlen != 96:
             errors.append(f"NAT64_PREFIXES: {n} is not an IPv6 /96")
@@ -144,6 +163,10 @@ _v4_down_until = 0.0
 _nat64_down = {}          # prefix -> monotonic time until which it is skipped
 _reject_seen = {}
 _clients = {}             # client IP -> open connections
+_discovered = []          # NAT64 prefixes found through DNS64
+_discover_next = 0.0
+_stats = {"total": 0, "v6": 0, "v4": 0, "nat64": 0, "refused": 0, "failed": 0}
+_started = time.monotonic()
 
 def log(msg):
     print(msg, flush=True)
@@ -205,7 +228,35 @@ def blocked(ip):
     a = address(ip)
     if any(a in n for n in ALLOWED_DESTINATIONS):
         return False
+    if a.version == 6 and any(a in n for n in [WELL_KNOWN_NAT64, *NAT64_PREFIXES, *_discovered]):
+        # a NAT64 address: judge the IPv4 address inside it
+        return blocked(str(ipaddress.IPv4Address(int(a) & 0xFFFFFFFF)))
     return not a.is_global or a.is_multicast
+
+async def nat64_prefixes():
+    """Gateways to try: the network's own (if "auto" finds one), then the listed ones."""
+    global _discover_next
+    if not NAT64_AUTO:
+        return NAT64_PREFIXES
+    if time.monotonic() >= _discover_next:
+        _discover_next = time.monotonic() + 60
+        loop = asyncio.get_running_loop()
+        try:
+            infos = await asyncio.wait_for(loop.getaddrinfo(
+                DISCOVERY_NAME, None, family=socket.AF_INET6, type=socket.SOCK_STREAM), 3)
+        except (OSError, asyncio.TimeoutError):
+            infos = []
+        found = []
+        for info in infos:
+            value = int(ipaddress.IPv6Address(info[4][0]))
+            if value & 0xFFFFFFFF in _DISCOVERY_V4:
+                prefix = ipaddress.ip_network((value >> 32 << 32, 96))
+                if prefix not in found:
+                    found.append(prefix)
+        _discovered[:] = found
+        if found:
+            _discover_next = time.monotonic() + 600
+    return _discovered + [n for n in NAT64_PREFIXES if n not in _discovered]
 
 HOP_BY_HOP = {b"proxy-connection", b"proxy-authorization", b"connection",
               b"keep-alive", b"te", b"trailer", b"upgrade"}
@@ -283,6 +334,7 @@ async def dial(host, port):
     loop = asyncio.get_running_loop()
     infos = await loop.getaddrinfo(host, port, type=socket.SOCK_STREAM)
     infos.sort(key=lambda i: 0 if i[0] == socket.AF_INET6 else 1)  # IPv6 first
+    prefixes = await nat64_prefixes()
     last = OSError(f"no address for {host}")
     v4_unreached = []  # allowed IPv4 addresses that direct IPv4 cannot reach
     for fam, _, _, _, addr in infos:
@@ -308,7 +360,7 @@ async def dial(host, port):
             _v4_down_until = 0.0
         return r, w, "v4" if v4 else "v6"
     for v4addr in v4_unreached[:NAT64_MAX_ADDRS]:
-        for prefix in NAT64_PREFIXES:
+        for prefix in prefixes:
             if time.monotonic() < _nat64_down.get(prefix, 0.0):
                 continue
             try:
@@ -359,9 +411,9 @@ async def relay(cr, cw, ur, uw, counts):
                 task.cancel()
             await asyncio.wait(pending)
 
-async def reply(cw, status, headers=""):
+async def send(cw, data):
     try:
-        cw.write(f"HTTP/1.1 {status}\r\n{headers}\r\n".encode())
+        cw.write(data)
         await cw.drain()
     except Exception:
         pass
@@ -370,9 +422,98 @@ def printable(text):
     """Client-supplied text made safe for one log line."""
     return "".join(c if c.isprintable() else "?" for c in text).replace(" tx=", " tx?")[:300]
 
+class Refuse(Exception):
+    """End a request before connecting: (log result, bytes to send back)."""
+
+def http_error(status, headers=""):
+    return f"HTTP/1.1 {status}\r\n{headers}\r\n".encode()
+
+def socks_reply(code):
+    return bytes((5, code, 0, 1, 0, 0, 0, 0, 0, 0))
+
+def health():
+    now = time.monotonic()
+    return {
+        "status": "ok",
+        "version": VERSION,
+        "uptime_seconds": int(now - _started),
+        "open_connections": sum(_clients.values()) - 1,     # without this request
+        "connections": dict(_stats),
+        "ipv4_marked_down": now < _v4_down_until,
+        "nat64": {str(n): "down" if now < _nat64_down.get(n, 0.0) else "ok"
+                  for n in [*_discovered, *NAT64_PREFIXES]},
+        "nat64_discovered": [str(n) for n in _discovered],
+    }
+
+async def read_http(ip, first, cr):
+    """-> (host, port, target, rewritten head or None for CONNECT, log suffix)."""
+    bad = Refuse("400", http_error("400 Bad Request"))
+    try:
+        head = first + await asyncio.wait_for(cr.readuntil(b"\r\n\r\n"), 15)
+    except (asyncio.TimeoutError, asyncio.IncompleteReadError, asyncio.LimitOverrunError):
+        raise bad from None
+    who = ""
+    if auth_required(ip):
+        user = basic_user(head)
+        if user is None:
+            raise Refuse("407", http_error(
+                "407 Proxy Authentication Required",
+                'Proxy-Authenticate: Basic realm="ipv6-proxy"\r\n'
+                "Content-Length: 0\r\nConnection: close\r\n"))
+        who = f" user={user}"
+    line = head.split(b"\r\n", 1)[0].decode("latin1").split()
+    if line[:2] == ["GET", "/health"]:
+        body = json.dumps(health()).encode()
+        raise Refuse("health", http_error(
+            "200 OK", f"Content-Type: application/json\r\nContent-Length: {len(body)}\r\n"
+                      "Connection: close\r\n") + body)
+    try:
+        if len(line) >= 2 and line[0].upper() == "CONNECT":
+            host, port = parse_connect(line[1])
+            return host, port, printable(line[1]), None, who
+        host, port, newhead, target = parse_forward(head)
+        return host, port, printable(target), newhead, who
+    except ValueError:
+        raise bad from None
+
+async def read_socks(ip, cr, cw):
+    """SOCKS5 (RFC 1928, 1929) after the version byte -> (host, port, log suffix)."""
+    method = 2 if auth_required(ip) else 0
+    offered = await cr.readexactly((await cr.readexactly(1))[0])
+    if method not in offered:
+        raise Refuse("407" if method else "400", b"\x05\xff")
+    cw.write(bytes((5, method)))
+    who = ""
+    if method:
+        version, length = await cr.readexactly(2)
+        user = await cr.readexactly(length)
+        password = await cr.readexactly((await cr.readexactly(1))[0])
+        user, password = user.decode("latin1"), password.decode("latin1")
+        if version != 1 or not check_password(user, password):
+            raise Refuse("407", b"\x01\x01")
+        cw.write(b"\x01\x00")
+        who = f" user={user}"
+    version, command, _, kind = await cr.readexactly(4)
+    if version != 5:
+        raise Refuse("400", socks_reply(1))
+    if kind == 1:
+        host = str(ipaddress.IPv4Address(await cr.readexactly(4)))
+    elif kind == 4:
+        host = str(ipaddress.IPv6Address(await cr.readexactly(16)))
+    elif kind == 3:
+        host = (await cr.readexactly((await cr.readexactly(1))[0])).decode("latin1")
+        if not re.fullmatch(r"[^\s\x00-\x20\x7f-\xff/]+", host):
+            raise Refuse("400", socks_reply(1))
+    else:
+        raise Refuse("400", socks_reply(8))
+    port = int.from_bytes(await cr.readexactly(2), "big")
+    if command != 1:            # only CONNECT: no BIND, no UDP
+        raise Refuse("400", socks_reply(7))
+    return host, port, who
+
 async def handle(cr, cw):
     peer = cw.get_extra_info("peername")
-    ip = peer[0] if peer else "?"
+    ip = peer[0].split("%")[0] if peer else "?"
     if not peer or not client_ok(ip):
         now = time.monotonic()
         if now - _reject_seen.get(ip, -1e9) >= REJECT_LOG_INTERVAL:
@@ -388,7 +529,7 @@ async def handle(cr, cw):
             await asyncio.wait_for(cr.read(65536), 1)
         except Exception:
             pass
-        await reply(cw, "503 Service Unavailable")
+        await send(cw, http_error("503 Service Unavailable"))
         await aclose(cw)
         return
     _clients[ip] = open_now + 1
@@ -403,42 +544,26 @@ async def session(cr, cw, ip):
     keepalive(cw)
     t0 = time.monotonic()
     target, fam, result, uw, who = "?", "-", "ok", None, ""
+    socks = False
     counts = [0, 0]  # [client->upstream, upstream->client]
     try:
         try:
-            head = await asyncio.wait_for(cr.readuntil(b"\r\n\r\n"), 15)
-        except (asyncio.TimeoutError, asyncio.IncompleteReadError, asyncio.LimitOverrunError):
-            result = "400"
-            await reply(cw, "400 Bad Request")
-            return
-        if auth_required(ip):
-            user = basic_user(head)
-            if user is None:
-                result = "407"
-                await reply(cw, "407 Proxy Authentication Required",
-                            'Proxy-Authenticate: Basic realm="ipv6-proxy"\r\n'
-                            "Content-Length: 0\r\nConnection: close\r\n")
-                return
-            who = f" user={user}"
-        line = head.split(b"\r\n", 1)[0].decode("latin1").split()
-        tunnel = len(line) >= 2 and line[0].upper() == "CONNECT"
-        try:
-            if tunnel:
-                target = printable(line[1])
-                host, port = parse_connect(line[1])
+            first = await asyncio.wait_for(cr.readexactly(1), 15)
+            socks = first == b"\x05"
+            if socks:
+                host, port, who = await asyncio.wait_for(read_socks(ip, cr, cw), 15)
+                target, newhead = printable(f"socks5://{host}:{port}"), None
             else:
-                host, port, newhead, target = parse_forward(head)
-                target = printable(target)
-        except ValueError:
-            result = "400"
-            await reply(cw, "400 Bad Request")
-            return
+                host, port, target, newhead, who = await read_http(ip, first, cr)
+        except (asyncio.TimeoutError, asyncio.IncompleteReadError):
+            raise Refuse("400", socks_reply(1) if socks else http_error("400 Bad Request")) from None
         if not port_ok(port):
             raise PermissionError(f"port {port} not allowed")
         ur, uw, fam = await dial(host, port)
         keepalive(uw)
-        if tunnel:
-            cw.write(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+        if newhead is None:
+            cw.write(socks_reply(0) if socks else
+                     b"HTTP/1.1 200 Connection Established\r\n\r\n")
             await cw.drain()
         else:
             uw.write(newhead)
@@ -448,15 +573,27 @@ async def session(cr, cw, ip):
             result = "idle"
     except asyncio.CancelledError:
         result = "stopped"  # shutdown: end quietly, the finally block logs and closes
+    except Refuse as e:
+        result, data = e.args
+        await send(cw, data)
     except PermissionError:
         result = "403"
-        await reply(cw, "403 Forbidden")
+        await send(cw, socks_reply(2) if socks else http_error("403 Forbidden"))
     except Exception as e:
         result = f"502 {e!r}"
-        await reply(cw, "502 Bad Gateway")
+        code = 5 if isinstance(e, ConnectionRefusedError) else 4
+        await send(cw, socks_reply(code) if socks else http_error("502 Bad Gateway"))
     finally:
-        log(f"{ip} {target} {fam} tx={counts[0]} rx={counts[1]} "
-            f"{time.monotonic() - t0:.1f}s{who} {result}")
+        if result != "health":
+            _stats["total"] += 1
+            if fam in _stats:
+                _stats[fam] += 1
+            if result in ("403", "407"):
+                _stats["refused"] += 1
+            elif result.startswith("502"):
+                _stats["failed"] += 1
+            log(f"{ip} {target} {fam} tx={counts[0]} rx={counts[1]} "
+                f"{time.monotonic() - t0:.1f}s{who} {result}")
         await aclose(uw)
         await aclose(cw)
 
@@ -475,10 +612,16 @@ async def serve():
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGTERM, signal.SIGINT):
         loop.add_signal_handler(sig, stop.set)
-    srv = await asyncio.start_server(client, *LISTEN, family=socket.AF_INET)
-    log(f"ipv6-connect-proxy {VERSION} listening on {LISTEN}")
+    servers = [await asyncio.start_server(client, *LISTEN, family=socket.AF_INET)]
+    where = str(LISTEN)
+    if LISTEN6:
+        servers.append(await asyncio.start_server(client, LISTEN6, LISTEN[1],
+                                                  family=socket.AF_INET6))
+        where += f" and [{LISTEN6}]:{LISTEN[1]}"
+    log(f"ipv6-connect-proxy {VERSION} listening on {where}")
     await stop.wait()
-    srv.close()  # refuse new connections, let open ones finish
+    for srv in servers:
+        srv.close()  # refuse new connections, let open ones finish
     log(f"stopping: {len(active)} open connection(s), waiting up to {SHUTDOWN_GRACE:g}s")
     if active:
         _, late = await asyncio.wait(set(active), timeout=SHUTDOWN_GRACE)
@@ -490,11 +633,11 @@ async def serve():
 def main(argv=None):
     parser = argparse.ArgumentParser(
         prog="ipv6-connect-proxy.py",
-        description="IPv6-first HTTP proxy. Settings are environment variables: PROXY_BIND, "
+        description="IPv6-first HTTP and SOCKS5 proxy. Settings are environment variables: PROXY_BIND, "
                     "PROXY_PORT, ALLOWED_CLIENTS, ALLOWED_DESTINATIONS, NAT64_PREFIXES, "
                     "DIAL_TIMEOUT, V4_TIMEOUT, V4_DOWN_TTL, NAT64_TIMEOUT, NAT64_DOWN_TTL, "
                     "SHUTDOWN_GRACE, ALLOWED_PORTS, MAX_CONNECTIONS, MAX_PER_CLIENT, IDLE_TIMEOUT, "
-                    "PROXY_AUTH, PROXY_AUTH_EXEMPT. See ipv6-proxy.conf.example.")
+                    "PROXY_AUTH, PROXY_AUTH_EXEMPT, PROXY_BIND6. See ipv6-proxy.conf.example.")
     parser.add_argument("--version", action="version", version=VERSION)
     parser.add_argument("--check-config", action="store_true",
                         help="validate the settings and exit")

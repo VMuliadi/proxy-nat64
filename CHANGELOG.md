@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.0
+
+- SOCKS5 on the same port.
+- `GET /health` with route state and counters, shown by `ipv6-proxy status`.
+- NAT64 discovery with `auto` in `NAT64_PREFIXES`.
+- Optional IPv6 listener: `PROXY_BIND6`.
+- Private IPv4 addresses wrapped in a NAT64 address are refused.
+
 ## 0.3.0
 
 - **Changed default:** only destination ports 80 and 443 are allowed. See `ALLOWED_PORTS`.
