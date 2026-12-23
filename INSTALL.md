@@ -22,15 +22,10 @@ If the last command prints `000`, IPv6 does not work and the proxy cannot help.
 Run from the root of this repository:
 
 ```bash
-install -Dm755 ipv6-connect-proxy.py ~/.local/bin/ipv6-connect-proxy.py
-install -Dm755 ipv6-proxy ~/.local/bin/ipv6-proxy
-mkdir -p ~/.config/systemd/user
-install -m644 systemd/* ~/.config/systemd/user/
-cp -n ipv6-proxy.conf.example ~/.config/ipv6-proxy.conf
-systemctl --user daemon-reload
+make install
 ```
 
-`cp -n` keeps an existing configuration. The commands below assume `~/.local/bin` is in your `PATH`.
+This copies the two programs to `~/.local/bin`, the units to `~/.config/systemd/user`, and creates `~/.config/ipv6-proxy.conf` if there is none. The commands below assume `~/.local/bin` is in your `PATH`.
 
 ## 3. Configure
 
@@ -91,7 +86,7 @@ sudo loginctl enable-linger "$USER"
 
 ## Upgrade
 
-Repeat step 2, then:
+Repeat step 2 from the new version, then:
 
 ```bash
 systemctl --user try-restart ipv6-connect-proxy.service
@@ -100,13 +95,10 @@ systemctl --user try-restart ipv6-connect-proxy.service
 ## Uninstall
 
 ```bash
-ipv6-proxy off --force
-rm -f ~/.local/bin/ipv6-proxy ~/.local/bin/ipv6-connect-proxy.py ~/.config/ipv6-proxy.conf
-rm -f ~/.config/systemd/user/ipv6-connect-proxy.service
-rm -f ~/.config/systemd/user/ipv6-proxy-watch.service ~/.config/systemd/user/ipv6-proxy-watch.timer
-rm -rf ~/.local/state/ipv6-proxy
-systemctl --user daemon-reload
+make uninstall
 ```
+
+This turns the proxy off and removes the programs and units. Your settings file is kept.
 
 Open shells keep the proxy variables until you close them or run:
 

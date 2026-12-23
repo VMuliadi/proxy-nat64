@@ -68,7 +68,7 @@ lan_in_use() {
   case "${WATCH_FAKE_LAN:-}" in yes) return 0 ;; no) return 1 ;; esac
   local lines n
   lines=$(journalctl --user -u "$PROXY_UNIT" -o cat --since "-${DRAIN_HOURS}h" 2>/dev/null) || return 0
-  n=$(printf '%s\n' "$lines" | grep -E '^([0-9]+\.){3}[0-9]+ ' | grep -v -e '^127\.' -e ' rejected client$' | wc -l) || true
+  n=$(printf '%s\n' "$lines" | grep -E '^([0-9]+\.){3}[0-9]+ ' | grep -v -c -e '^127\.' -e ' rejected client$') || true
   [ "$n" -gt 0 ]
 }
 

@@ -1,0 +1,6 @@
+# Pinned so the result does not depend on the user's own ruff settings.
+target-version = "py38"
+line-length = 100
+
+[lint]
+select = ["E4", "E7", "E9", "F", "B"]

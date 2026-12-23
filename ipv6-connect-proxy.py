@@ -11,7 +11,13 @@ Listens on IPv4 only (PROXY_BIND, default 127.0.0.1; IPv6 binds are refused
 because IPv6 addresses are usually public). Accepts clients only from
 ALLOWED_CLIENTS. Refuses non-global destinations except ALLOWED_DESTINATIONS.
 Logs one line per tunnel to stdout. All settings are environment variables."""
-import asyncio, errno, ipaddress, os, socket, sys, time
+import asyncio
+import errno
+import ipaddress
+import os
+import socket
+import sys
+import time
 from urllib.parse import urlsplit
 
 def env_num(name, default):
@@ -263,4 +269,5 @@ async def main():
     async with srv:
         await srv.serve_forever()
 
-asyncio.run(main())
+if __name__ == "__main__":
+    asyncio.run(main())
