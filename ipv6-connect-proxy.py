@@ -29,7 +29,7 @@ import sys
 import time
 from urllib.parse import quote, urlsplit
 
-VERSION = "0.4.0"
+VERSION = "0.5.0"
 
 REJECT_LOG_INTERVAL = 60  # log a rejected client at most once per this many s
 NAT64_MAX_ADDRS = 2       # IPv4 addresses per host to try through NAT64
@@ -307,9 +307,10 @@ def keepalive(w):
         return
     try:
         s.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
-        s.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPIDLE, 60)
-        s.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPINTVL, 15)
-        s.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPCNT, 4)
+        # these names differ between platforms
+        for name, value in (("TCP_KEEPIDLE", 60), ("TCP_KEEPINTVL", 15), ("TCP_KEEPCNT", 4)):
+            if hasattr(socket, name):
+                s.setsockopt(socket.IPPROTO_TCP, getattr(socket, name), value)
     except OSError:
         pass
 

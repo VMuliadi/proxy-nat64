@@ -19,12 +19,31 @@
 #   status
 #   check-config       validate the settings file
 #   -h, --help | --version
+#   --system COMMAND   (first argument, as root) system services instead of user services
 # Settings: ~/.config/ipv6-proxy.conf (see ipv6-proxy.conf.example)
 # Test hooks: WATCH_FAKE_V4=up|down, WATCH_FAKE_LAN=yes|no, WATCH_DRY=1
 set -euo pipefail
 
-VERSION=0.4.0
-CONFDIR="${XDG_CONFIG_HOME:-$HOME/.config}"
+# --system: manage system units, with settings in /etc. IPV6_PROXY_ROOT is a test
+# hook that moves every system path under another directory and skips the root check.
+SYSTEM=""
+ROOT=""
+if [ "${1:-}" = --system ]; then
+  SYSTEM=--system
+  ROOT=${IPV6_PROXY_ROOT:-}
+  shift
+  if [ -z "$ROOT" ] && [ "$(id -u)" -ne 0 ]; then
+    echo "--system must be run as root" >&2
+    exit 1
+  fi
+fi
+
+VERSION=0.5.0
+if [ -n "$SYSTEM" ]; then
+  CONFDIR="$ROOT/etc"
+else
+  CONFDIR="${XDG_CONFIG_HOME:-$HOME/.config}"
+fi
 CONFIG="$CONFDIR/ipv6-proxy.conf"
 # Settings the file may contain. Those of the proxy itself are validated by the proxy.
 KNOWN="PROXY_BIND PROXY_PORT ALLOWED_CLIENTS ALLOWED_DESTINATIONS NAT64_PREFIXES DIAL_TIMEOUT
@@ -76,14 +95,29 @@ CHECK_URL_V4ONLY="${CHECK_URL_V4ONLY:-https://github.com/}"
 WATCH_NEEDED="${WATCH_NEEDED:-3}"
 DRAIN_HOURS="${DRAIN_HOURS:-24}"
 
-UNITDIR="$CONFDIR/systemd/user"
 PROXY_UNIT=ipv6-connect-proxy.service
 WATCH_TIMER=ipv6-proxy-watch.timer
-WATCH_STATE="${XDG_RUNTIME_DIR:-/tmp}/ipv6-proxy-watch.count"
-DRAIN_FLAG="$CONFDIR/ipv6-proxy.draining"   # persistent: survives reboot
-REPORT="${XDG_STATE_HOME:-$HOME/.local/state}/ipv6-proxy/revert.log"
-ENVD="$CONFDIR/environment.d/90-ipv6-proxy.conf"
-SHELL_ENV="$CONFDIR/ipv6-proxy.env"
+if [ -n "$SYSTEM" ]; then
+  SC=(systemctl)
+  JC=(journalctl)
+  UNITDIR="$ROOT/etc/systemd/system"
+  WATCH_STATE="$ROOT/run/ipv6-proxy-watch.count"
+  DRAIN_FLAG="$ROOT/var/lib/ipv6-proxy/draining"
+  REPORT="$ROOT/var/log/ipv6-proxy/revert.log"
+  ENVD="$ROOT/etc/environment.d/90-ipv6-proxy.conf"
+  SHELL_ENV="$ROOT/etc/profile.d/ipv6-proxy.sh"
+  ENV_UMASK=022   # every login shell reads these; they never hold a password
+else
+  SC=(systemctl --user)
+  JC=(journalctl --user)
+  UNITDIR="$CONFDIR/systemd/user"
+  WATCH_STATE="${XDG_RUNTIME_DIR:-/tmp}/ipv6-proxy-watch.count"
+  DRAIN_FLAG="$CONFDIR/ipv6-proxy.draining"   # persistent: survives reboot
+  REPORT="${XDG_STATE_HOME:-$HOME/.local/state}/ipv6-proxy/revert.log"
+  ENVD="$CONFDIR/environment.d/90-ipv6-proxy.conf"
+  SHELL_ENV="$CONFDIR/ipv6-proxy.env"
+  ENV_UMASK=077
+fi
 PROXY_VARS=(HTTPS_PROXY https_proxy HTTP_PROXY http_proxy NO_PROXY no_proxy NODE_USE_ENV_PROXY)
 
 if [ "$PROXY_BIND" = 0.0.0.0 ]; then PROXY_HOST=127.0.0.1; else PROXY_HOST=$PROXY_BIND; fi
@@ -133,6 +167,12 @@ check_config() {
   fi
   if [ -f "$PROXY_BIN" ]; then
     python3 "$PROXY_BIN" --check-config || CONFIG_ERRORS=1
+    # system units and their environment are readable by every local user
+    if [ -n "$SYSTEM" ] && [ -n "$PROXY_AUTH" ] &&
+      [[ $(python3 "$PROXY_BIN" --local-proxy-url 2>/dev/null) == *@* ]]; then
+      echo "PROXY_AUTH_EXEMPT: --system needs this host's address (127.0.0.0/8) in it" >&2
+      CONFIG_ERRORS=1
+    fi
   else
     echo "warning: $PROXY_BIN not found, proxy settings not checked" >&2
   fi
@@ -163,7 +203,7 @@ ipv4_up() {
 lan_in_use() {
   case "${WATCH_FAKE_LAN:-}" in yes) return 0 ;; no) return 1 ;; esac
   local lines n
-  lines=$(journalctl --user -u "$PROXY_UNIT" -o cat --since "-${DRAIN_HOURS}h" 2>/dev/null) || return 0
+  lines=$("${JC[@]}" -u "$PROXY_UNIT" -o cat --since "-${DRAIN_HOURS}h" 2>/dev/null) || return 0
   # connection lines only (they have tx=), without loopback and failed logins
   n=$(printf '%s\n' "$lines" | grep -E '^[0-9a-fA-F:.]+ .* tx=' |
     grep -v -c -E -e '^(127\.|::1 )' -e ' 407$') || true
@@ -171,8 +211,8 @@ lan_in_use() {
 }
 
 stop_proxy() {
-  systemctl --user disable --now "$WATCH_TIMER" 2>/dev/null || true
-  systemctl --user disable --now "$PROXY_UNIT" 2>/dev/null || true
+  "${SC[@]}" disable --now "$WATCH_TIMER" 2>/dev/null || true
+  "${SC[@]}" disable --now "$PROXY_UNIT" 2>/dev/null || true
   rm -f "$DRAIN_FLAG" "$WATCH_STATE"
 }
 
@@ -198,27 +238,27 @@ proxy_env() {
 global_on() {
   local line
   use_credentials
-  mkdir -p "$(dirname "$ENVD")"
+  mkdir -p "$(dirname "$ENVD")" "$(dirname "$SHELL_ENV")"
   rm -f "$ENVD" "$SHELL_ENV"
   (
-    umask 077
+    umask "$ENV_UMASK"
     { echo "# TEMPORARY: IPv4 WAN outage. Managed by ipv6-proxy."; proxy_env; } > "$ENVD"
     proxy_env | sed "s/^\([^=]*\)=\(.*\)$/export \1='\2'/" > "$SHELL_ENV"
   )
-  systemctl --user daemon-reload   # re-run the environment.d generator so stale vars drop out
+  "${SC[@]}" daemon-reload   # re-run the environment.d generator so stale vars drop out
   (
     # import, not set-environment: values stay out of the process list
     while IFS= read -r line; do export "${line?}"; done < <(proxy_env)
-    systemctl --user import-environment "${PROXY_VARS[@]}"
+    "${SC[@]}" import-environment "${PROXY_VARS[@]}"
   )
-  echo "global proxy on: $ENVD, $SHELL_ENV, systemd --user env"
+  echo "global proxy on: $ENVD, $SHELL_ENV, systemd manager env"
   echo "shells: run '. $SHELL_ENV' (existing shells/services keep old env until restarted)"
 }
 
 global_off() {
   rm -f "$ENVD" "$SHELL_ENV"
-  systemctl --user daemon-reload
-  systemctl --user unset-environment "${PROXY_VARS[@]}"
+  "${SC[@]}" daemon-reload
+  "${SC[@]}" unset-environment "${PROXY_VARS[@]}"
   echo "global proxy off (existing shells: unset ${PROXY_VARS[*]})"
 }
 
@@ -267,10 +307,10 @@ remove_dropins() {
 restart_services() {
   local s rc=0
   for s in "$@"; do
-    if systemctl --user restart "$s"; then
+    if "${SC[@]}" restart "$s"; then
       echo "restarted: $s"
     else
-      echo "could not restart $s; check: journalctl --user -u $s" >&2
+      echo "could not restart $s; check: ${JC[*]} -u $s" >&2
       rc=1
     fi
   done
@@ -305,17 +345,17 @@ case "${1:-on}" in
     services=$( { routed_services; wanted_services; } | sort -u)
     remove_dropins
     for s in $(wanted_services); do write_dropin "$s"; done
-    systemctl --user daemon-reload
-    systemctl --user enable "$PROXY_UNIT"
-    systemctl --user restart "$PROXY_UNIT"
-    systemctl --user enable --now "$WATCH_TIMER"
+    "${SC[@]}" daemon-reload
+    "${SC[@]}" enable "$PROXY_UNIT"
+    "${SC[@]}" restart "$PROXY_UNIT"
+    "${SC[@]}" enable --now "$WATCH_TIMER"
     global_on
     # shellcheck disable=SC2086
     restart_services $services
     ;;
   global-on)
     rm -f "$DRAIN_FLAG"
-    systemctl --user enable --now "$PROXY_UNIT"
+    "${SC[@]}" enable --now "$PROXY_UNIT"
     global_on
     ;;
   global-off)
@@ -327,12 +367,12 @@ case "${1:-on}" in
       set_config PROXY_BIND6 ""
       echo "IPv6 listener turned off"
     fi
-    systemctl --user try-restart "$PROXY_UNIT"
+    "${SC[@]}" try-restart "$PROXY_UNIT"
     echo "proxy local-only: 127.0.0.1:$PROXY_PORT"
     ;;
   lan-on)
     set_config PROXY_BIND 0.0.0.0
-    systemctl --user try-restart "$PROXY_UNIT"
+    "${SC[@]}" try-restart "$PROXY_UNIT"
     echo "proxy open to private network: 0.0.0.0:$PROXY_PORT (IPv4 only, clients limited by ALLOWED_CLIENTS)"
     ;;
   watch)
@@ -350,6 +390,7 @@ case "${1:-on}" in
     local n=0 rc=0
     [ -f "$WATCH_STATE" ] && n=$(cat "$WATCH_STATE" 2>/dev/null || echo 0)
     if ipv4_up; then n=$((n + 1)); else n=0; fi
+    mkdir -p "$(dirname "$WATCH_STATE")"
     echo "$n" > "$WATCH_STATE"
     echo "watch: IPv4 up streak $n/$WATCH_NEEDED"
     if [ "$n" -ge "$WATCH_NEEDED" ]; then
@@ -379,11 +420,12 @@ case "${1:-on}" in
     global_off
     remove_dropins
     rm -f "$WATCH_STATE"
-    systemctl --user daemon-reload
+    "${SC[@]}" daemon-reload
     local restart_rc=0
     # shellcheck disable=SC2086
     restart_services $services || restart_rc=$?
     if [ "${3:-}" = "--auto" ] && lan_in_use; then
+      mkdir -p "$(dirname "$DRAIN_FLAG")"
       touch "$DRAIN_FLAG"
       echo "LAN clients still use the proxy: left running until ${DRAIN_HOURS}h without one ('off --force' stops it now)"
     else
@@ -393,15 +435,15 @@ case "${1:-on}" in
     ;;
   status)
     echo "config:  $CONFIG ($([ -f "$CONFIG" ] && echo present || echo "absent, using defaults"))"
-    echo "proxy:   $(systemctl --user is-active "$PROXY_UNIT" 2>/dev/null || true), $(systemctl --user is-enabled "$PROXY_UNIT" 2>/dev/null || true), bind $(ss -Hltn "sport = :$PROXY_PORT" 2>/dev/null | awk 'NR==1{print $4}')"
+    echo "proxy:   $("${SC[@]}" is-active "$PROXY_UNIT" 2>/dev/null || true), $("${SC[@]}" is-enabled "$PROXY_UNIT" 2>/dev/null || true), bind $(ss -Hltn "sport = :$PROXY_PORT" 2>/dev/null | awk 'NR==1{print $4}')"
     [ -z "$PROXY_BIND6" ] || echo "ipv6:    also listening for clients on [$PROXY_BIND6]:$PROXY_PORT"
     echo "health:  $(health)"
     echo "auth:    $([ -n "$PROXY_AUTH" ] && echo on || echo off)"
-    echo "watch:   timer $(systemctl --user is-active "$WATCH_TIMER" 2>/dev/null || true)"
+    echo "watch:   timer $("${SC[@]}" is-active "$WATCH_TIMER" 2>/dev/null || true)"
     [ -f "$DRAIN_FLAG" ] && echo "drain:   proxy kept for LAN clients ($DRAIN_FLAG)"
     echo "global:  $([ -f "$ENVD" ] && echo on || echo off) ($ENVD)"
     for s in $( { routed_services; wanted_services; } | sort -u); do
-      echo "service: $s $(systemctl --user is-active "$s" 2>/dev/null || true), $([ -f "$UNITDIR/$s.d/ipv6-proxy.conf" ] && echo "uses proxy" || echo "not routed")"
+      echo "service: $s $("${SC[@]}" is-active "$s" 2>/dev/null || true), $([ -f "$UNITDIR/$s.d/ipv6-proxy.conf" ] && echo "uses proxy" || echo "not routed")"
     done
     check
     ;;
@@ -412,7 +454,8 @@ esac
 }
 
 usage() {
-  echo "usage: ipv6-proxy [COMMAND]"
+  echo "usage: ipv6-proxy [--system] [COMMAND]"
+  echo "  --system              as root: system services, settings in /etc/ipv6-proxy.conf"
   echo "  on, -e, --enable      proxy, session variables, watch timer and routed services"
   echo "  off [--force]         undo everything; refuses while IPv4 is down unless --force"
   echo "  -d, --disable         same as 'off --force'"
@@ -450,16 +493,16 @@ menu() {
     read -r -p "Choice: " choice || return 0
     rc=0
     case "$choice" in
-      1) confirm "Enable proxy and restart services (${PROXY_SERVICES:-none})?" && { "$0" on || rc=$?; } ;;
+      1) confirm "Enable proxy and restart services (${PROXY_SERVICES:-none})?" && { "$0" $SYSTEM on || rc=$?; } ;;
       2)
         if ! ipv4_up; then
           echo "WARNING: IPv4 is still down. Disabling cuts off IPv4-only access again."
         fi
-        confirm "Disable everything and restart routed services?" && { "$0" off --force || rc=$?; } ;;
-      3) "$0" global-on || rc=$? ;;
-      4) "$0" global-off || rc=$? ;;
-      5) "$0" lan-on || rc=$? ;;
-      6) "$0" lan-off || rc=$? ;;
+        confirm "Disable everything and restart routed services?" && { "$0" $SYSTEM off --force || rc=$?; } ;;
+      3) "$0" $SYSTEM global-on || rc=$? ;;
+      4) "$0" $SYSTEM global-off || rc=$? ;;
+      5) "$0" $SYSTEM lan-on || rc=$? ;;
+      6) "$0" $SYSTEM lan-off || rc=$? ;;
       7) ;;
       q|Q) return 0 ;;
       *) echo "unknown choice: $choice" ;;

@@ -1,0 +1,21 @@
+[Unit]
+Description=IPv6-first HTTP proxy (IPv4 WAN outage workaround)
+After=network.target
+
+[Service]
+# Settings (PROXY_BIND, ALLOWED_CLIENTS, ...): see ipv6-proxy.conf.example
+EnvironmentFile=-/etc/ipv6-proxy.conf
+ExecStart=/usr/bin/env python3 /usr/local/bin/ipv6-connect-proxy.py
+# own unprivileged account, created and removed by systemd
+DynamicUser=yes
+Restart=always
+RestartSec=3
+CapabilityBoundingSet=
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

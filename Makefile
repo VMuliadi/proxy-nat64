@@ -7,7 +7,11 @@ UNITS = ipv6-connect-proxy.service ipv6-proxy-watch.service ipv6-proxy-watch.tim
 SHELL_FILES = ipv6-proxy
 PY_FILES = ipv6-connect-proxy.py tests
 
-.PHONY: install uninstall test lint
+SYSBIN = $(DESTDIR)/usr/local/bin
+SYSUNITS = $(DESTDIR)/etc/systemd/system
+SYSCONFIG = $(DESTDIR)/etc/ipv6-proxy.conf
+
+.PHONY: install uninstall install-system uninstall-system test lint
 
 install:
 	install -Dm755 ipv6-connect-proxy.py $(BINDIR)/ipv6-connect-proxy.py
@@ -23,6 +27,22 @@ uninstall:
 	rm -f $(addprefix $(UNITDIR)/,$(UNITS))
 	-systemctl --user daemon-reload
 	@echo "kept: $(CONFIG)"
+
+# System-wide, as root. The units expect the programs in /usr/local/bin.
+install-system:
+	install -Dm755 ipv6-connect-proxy.py $(SYSBIN)/ipv6-connect-proxy.py
+	install -Dm755 ipv6-proxy $(SYSBIN)/ipv6-proxy
+	mkdir -p $(SYSUNITS)
+	install -m644 systemd/system/ipv6-connect-proxy.service systemd/system/ipv6-proxy-watch.service systemd/ipv6-proxy-watch.timer $(SYSUNITS)/
+	test -e $(SYSCONFIG) || install -m600 ipv6-proxy.conf.example $(SYSCONFIG)
+	test -n "$(DESTDIR)" || systemctl daemon-reload
+
+uninstall-system:
+	test -n "$(DESTDIR)" || test ! -x $(SYSBIN)/ipv6-proxy || $(SYSBIN)/ipv6-proxy --system off --force
+	rm -f $(SYSBIN)/ipv6-proxy $(SYSBIN)/ipv6-connect-proxy.py
+	rm -f $(addprefix $(SYSUNITS)/,$(UNITS))
+	test -n "$(DESTDIR)" || systemctl daemon-reload
+	@echo "kept: $(SYSCONFIG)"
 
 test:
 	python3 -m unittest discover -s tests -v

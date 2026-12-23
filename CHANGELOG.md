@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.0
+
+- System-wide mode: `ipv6-proxy --system`, `make install-system`, system units.
+- Running without systemd, with a `launchd` sample for macOS.
+
 ## 0.4.0
 
 - SOCKS5 on the same port.
