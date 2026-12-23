@@ -121,7 +121,7 @@ Three checks in a row prevent a revert when IPv4 is only briefly back. The check
 ## Access control
 
 ```mermaid
-flowchart LR
+flowchart TD
     C[Client] --> A{"IP in ALLOWED_CLIENTS?"}
     A -- no --> X[Connection closed]
     A -- yes --> L{"Under the<br/>connection limits?"}
