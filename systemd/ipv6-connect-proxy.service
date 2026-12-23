@@ -10,6 +10,8 @@ RestartSec=3
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=read-only
+# the one writable folder, for LOG_FILE. A path elsewhere needs its own ReadWritePaths.
+ReadWritePaths=-%h/.local/state/ipv6-proxy
 PrivateTmp=yes
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
 

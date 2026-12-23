@@ -2,6 +2,7 @@
 BINDIR = $(HOME)/.local/bin
 CONFDIR = $(if $(XDG_CONFIG_HOME),$(XDG_CONFIG_HOME),$(HOME)/.config)
 UNITDIR = $(CONFDIR)/systemd/user
+LOGDIR = $(HOME)/.local/state/ipv6-proxy
 CONFIG = $(CONFDIR)/ipv6-proxy.conf
 UNITS = ipv6-connect-proxy.service ipv6-proxy-watch.service ipv6-proxy-watch.timer
 SHELL_FILES = ipv6-proxy
@@ -16,7 +17,8 @@ SYSCONFIG = $(DESTDIR)/etc/ipv6-proxy.conf
 install:
 	install -Dm755 ipv6-connect-proxy.py $(BINDIR)/ipv6-connect-proxy.py
 	install -Dm755 ipv6-proxy $(BINDIR)/ipv6-proxy
-	mkdir -p $(UNITDIR)
+	mkdir -p $(UNITDIR) $(LOGDIR)
+	chmod 700 $(LOGDIR)
 	install -m644 $(addprefix systemd/,$(UNITS)) $(UNITDIR)/
 	test -e $(CONFIG) || install -m600 ipv6-proxy.conf.example $(CONFIG)
 	-systemctl --user daemon-reload

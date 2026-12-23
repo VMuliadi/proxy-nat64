@@ -29,7 +29,7 @@ For each request the proxy resolves the host and tries, in order:
 
 `https://` uses `CONNECT` tunnels. Plain `http://` requests are forwarded, one request per connection. SOCKS5 `CONNECT` works on the same port; SOCKS UDP and `BIND` do not.
 
-Each connection logs one line to stdout with the client, target, route, byte counts, duration and result.
+Each connection logs one line to stdout with the client, target, route, byte counts, duration and result. It can also write a [JSON log file](#log-file) and serve [Prometheus metrics](#prometheus-metrics).
 
 ## Requirements
 
@@ -139,6 +139,57 @@ curl --noproxy '*' http://127.0.0.1:18118/health
 
 `/health` returns the version, open connections, counts per route and the state of each NAT64 gateway, as JSON.
 
+### Log file
+
+With `LOG_FILE=access.log` (on in the example settings) the proxy writes one JSON object per connection to `~/.local/state/ipv6-proxy/access.log`, or `/var/log/ipv6-proxy/access.log` with `--system`. It starts a new file each day, names old ones `access.log.YYYY-MM-DD` and keeps 14 (`LOG_KEEP_DAYS`).
+
+```json
+{"time":"2026-12-23T10:15:02+07:00","client":"192.168.1.50","protocol":"connect","host":"github.com","port":443,"route":"nat64","result":"ok","status":200,"sent":1907,"received":543914,"connect_ms":412,"duration_ms":3120}
+```
+
+`result` is one of `ok`, `idle`, `stopped`, `bad_request`, `port_refused`, `destination_refused`, `auth_failed`, `upstream_failed`, `over_limit` or `client_rejected`. `status` is the matching HTTP code (`0` for a rejected client). A rejected client is written at most once a minute. A connection is written when it ends.
+
+```bash
+# failed connections today, per client and reason
+jq -r 'select(.result!="ok") | "\(.client) \(.result)"' ~/.local/state/ipv6-proxy/access.log | sort | uniq -c
+```
+
+The sandboxed service can only write in that folder. For a `LOG_FILE` elsewhere, add `ReadWritePaths=` with `systemctl --user edit ipv6-connect-proxy.service`.
+
+### Prometheus metrics
+
+`GET /metrics` on the proxy port. The scraper must be in `ALLOWED_CLIENTS`, so a Prometheus on another machine needs `lan-on`.
+
+```yaml
+scrape_configs:
+  - job_name: ipv6-proxy
+    static_configs:
+      - targets: ["127.0.0.1:18118"]
+    # only if PROXY_AUTH is set and the scraper is not exempt
+    # basic_auth:
+    #   username: alice
+    #   password: a-long-random-password
+```
+
+| Metric (prefix `ipv6_proxy_`) | Labels | Meaning |
+| --- | --- | --- |
+| `connections_total` | `client`, `route`, `result`, `status` | Finished connections |
+| `bytes_total` | `client`, `direction` | Bytes, counted when a connection ends |
+| `connect_seconds` | `route` | Histogram of time to reach the destination |
+| `connection_duration_seconds` | | Histogram of connection length |
+| `open_connections` | | Open now |
+| `rejected_clients_total` | | Connections from clients not allowed |
+| `ipv4_down`, `nat64_gateway_up` | `prefix` on the second | Route state |
+| `start_time_seconds`, `info` | `version` on the second | Start time and version |
+
+Success rate over five minutes:
+
+```promql
+sum(rate(ipv6_proxy_connections_total{result="ok"}[5m])) / sum(rate(ipv6_proxy_connections_total[5m]))
+```
+
+The first 256 client addresses get their own `client` label (`METRICS_MAX_CLIENTS`); later ones count as `other`. Counts reset when the proxy restarts.
+
 ### System-wide mode
 
 ```bash
@@ -166,6 +217,9 @@ Settings are read from `~/.config/ipv6-proxy.conf` (`/etc/ipv6-proxy.conf` with 
 | `ALLOWED_PORTS` | `80,443` | Destination ports, ranges, or `*`. |
 | `MAX_CONNECTIONS`, `MAX_PER_CLIENT` | `512`, `128` | Connection limits. `0` disables. |
 | `IDLE_TIMEOUT` | `600` | Seconds of silence before a connection is closed. `0` disables. |
+| `LOG_FILE` | none | JSON log file. A plain name goes in the log folder. |
+| `LOG_KEEP_DAYS` | `14` | Old daily files kept. `0` keeps all. |
+| `METRICS_MAX_CLIENTS` | `256` | Client addresses with their own metrics label. |
 | `SHUTDOWN_GRACE` | `10` | Seconds open connections get when the proxy stops. |
 | `ALLOWED_CLIENTS` | loopback, RFC 1918 ranges, `100.64.0.0/10` | Networks that may use the proxy. |
 | `ALLOWED_DESTINATIONS` | none | Non-global networks that clients may reach through the proxy. |

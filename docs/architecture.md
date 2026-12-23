@@ -27,6 +27,8 @@ flowchart TB
     SESSION --> PROXY
     SVC --> PROXY
     PROXY --> NET((Internet))
+    PROXY -- "one JSON line per connection" --> LOG[("access.log, a new file each day")]
+    PROM[Prometheus] -- "GET /metrics" --> PROXY
 ```
 
 The proxy does not need the control script or systemd. It reads its settings from environment variables.
@@ -141,6 +143,10 @@ The password step applies only when `PROXY_AUTH` is set. A private IPv4 address 
 
 One port serves HTTP `CONNECT`, plain HTTP, SOCKS5 and `GET /health`; the first byte tells SOCKS5 apart. A silent connection is closed after `IDLE_TIMEOUT`. When stopped, the proxy refuses new connections and gives open ones `SHUTDOWN_GRACE` seconds. With `auto` in `NAT64_PREFIXES` the proxy looks up `ipv4only.arpa` and tries the network's own gateway first.
 
+## Log file and metrics
+
+Each finished connection produces one record. From it the proxy updates the counters behind `/metrics` and, with `LOG_FILE` set, appends one line to the file. A fault while writing is reported once on stdout and does not affect traffic. See [README](../README.md#log-file).
+
 ## Files created at run time
 
 Paths are for user mode. With `--system` they are under `/etc`, `/run`, `/var/lib/ipv6-proxy` and `/var/log/ipv6-proxy`.
@@ -152,4 +158,5 @@ Paths are for user mode. With `--system` they are under `/etc`, `/run`, `/var/li
 | `~/.config/systemd/user/NAME.service.d/ipv6-proxy.conf` | Drop-in for each routed service | `off` |
 | `~/.config/ipv6-proxy.draining` | Marks the draining state | `on`, `global-on`, `off` |
 | `$XDG_RUNTIME_DIR/ipv6-proxy-watch.count` | Consecutive successful checks | `off` |
+| `~/.local/state/ipv6-proxy/access.log` and `access.log.DATE` | JSON log, with `LOG_FILE` | `LOG_KEEP_DAYS` |
 | `~/.local/state/ipv6-proxy/revert.log` | Report of the last auto-revert | Not removed |

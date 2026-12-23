@@ -38,7 +38,7 @@ if [ "${1:-}" = --system ]; then
   fi
 fi
 
-VERSION=0.5.0
+VERSION=0.6.0
 if [ -n "$SYSTEM" ]; then
   CONFDIR="$ROOT/etc"
 else
@@ -49,7 +49,8 @@ CONFIG="$CONFDIR/ipv6-proxy.conf"
 KNOWN="PROXY_BIND PROXY_PORT ALLOWED_CLIENTS ALLOWED_DESTINATIONS NAT64_PREFIXES DIAL_TIMEOUT
   V4_TIMEOUT V4_DOWN_TTL NAT64_TIMEOUT NAT64_DOWN_TTL SHUTDOWN_GRACE PROXY_SERVICES
   PROXY_SERVICE_VARS NO_PROXY_LIST CHECK_URL CHECK_URL_V4ONLY WATCH_NEEDED DRAIN_HOURS
-  ALLOWED_PORTS MAX_CONNECTIONS MAX_PER_CLIENT IDLE_TIMEOUT PROXY_AUTH PROXY_AUTH_EXEMPT PROXY_BIND6"
+  ALLOWED_PORTS MAX_CONNECTIONS MAX_PER_CLIENT IDLE_TIMEOUT PROXY_AUTH PROXY_AUTH_EXEMPT PROXY_BIND6
+  LOG_FILE LOG_KEEP_DAYS METRICS_MAX_CLIENTS"
 CONFIG_ERRORS=0
 
 # The file is parsed, never executed, the same way systemd reads an EnvironmentFile:
@@ -89,6 +90,7 @@ PROXY_SERVICES="${PROXY_SERVICES:-}"
 PROXY_SERVICE_VARS="${PROXY_SERVICE_VARS:-}"
 PROXY_AUTH="${PROXY_AUTH:-}"
 PROXY_BIND6="${PROXY_BIND6:-}"
+LOG_FILE="${LOG_FILE:-}"
 NO_PROXY_LIST="${NO_PROXY_LIST:-localhost,127.0.0.1,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,100.64.0.0/10,.local,.lan,.ts.net}"
 CHECK_URL="${CHECK_URL:-https://www.google.com/}"
 CHECK_URL_V4ONLY="${CHECK_URL_V4ONLY:-https://github.com/}"
@@ -142,6 +144,22 @@ health() {
   fi
   body=$(curl --noproxy '*' -sS -m 5 -K - "http://$PROXY_HOST:$PROXY_PORT/health" <<<"$header" 2>/dev/null) || body=""
   if [[ $body == \{* ]]; then echo "$body"; else echo "no answer"; fi
+}
+
+# The unit can only write here, so the folder must exist before the proxy starts.
+make_log_folder() {
+  [ -z "$SYSTEM" ] || return 0   # systemd creates /var/log/ipv6-proxy
+  mkdir -p "$HOME/.local/state/ipv6-proxy"
+  chmod 700 "$HOME/.local/state/ipv6-proxy"
+}
+
+# Full path of the log file, as the proxy service sees it.
+log_path() {
+  if [ -n "$SYSTEM" ]; then
+    LOGS_DIRECTORY="$ROOT/var/log/ipv6-proxy" python3 "$PROXY_BIN" --log-path
+  else
+    python3 "$PROXY_BIN" --log-path
+  fi
 }
 
 # Report every invalid setting; fail if there is one.
@@ -332,6 +350,7 @@ local services
 case "${1:-on}" in
   on|global-on|lan-on)
     check_config || { echo "not changed: fix the settings in $CONFIG" >&2; return 1; }
+    make_log_folder
     ;;
 esac
 case "${1:-on}" in
@@ -438,6 +457,11 @@ case "${1:-on}" in
     echo "proxy:   $("${SC[@]}" is-active "$PROXY_UNIT" 2>/dev/null || true), $("${SC[@]}" is-enabled "$PROXY_UNIT" 2>/dev/null || true), bind $(ss -Hltn "sport = :$PROXY_PORT" 2>/dev/null | awk 'NR==1{print $4}')"
     [ -z "$PROXY_BIND6" ] || echo "ipv6:    also listening for clients on [$PROXY_BIND6]:$PROXY_PORT"
     echo "health:  $(health)"
+    if [ -n "$LOG_FILE" ]; then
+      echo "log:     $(log_path 2>/dev/null || echo "check the settings")"
+    else
+      echo "log:     no file (LOG_FILE is empty)"
+    fi
     echo "auth:    $([ -n "$PROXY_AUTH" ] && echo on || echo off)"
     echo "watch:   timer $("${SC[@]}" is-active "$WATCH_TIMER" 2>/dev/null || true)"
     [ -f "$DRAIN_FLAG" ] && echo "drain:   proxy kept for LAN clients ($DRAIN_FLAG)"

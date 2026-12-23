@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.0
+
+- JSON log file (`LOG_FILE`), a new file each day, `LOG_KEEP_DAYS`.
+- Prometheus metrics at `GET /metrics`.
+- `/metrics` and `/health` also accept the `Authorization` header.
+
 ## 0.5.0
 
 - System-wide mode: `ipv6-proxy --system`, `make install-system`, system units.

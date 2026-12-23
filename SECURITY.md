@@ -13,6 +13,10 @@ Report vulnerabilities privately with **Security → Report a vulnerability** on
 5. Only ports in `ALLOWED_PORTS` can be reached. The default is 80 and 443.
 6. Connection limits and an idle timeout.
 
+## What is recorded
+
+The journal and, with `LOG_FILE`, the log file hold which sites each client address visited, and when. The file is readable by its owner only; old days are removed after `LOG_KEEP_DAYS`. `/metrics` lists client addresses and traffic volumes, but no sites. Any client in `ALLOWED_CLIENTS` can read it, unless `PROXY_AUTH` requires it to log in. Passwords are never written to either.
+
 ## What it does not protect against
 
 - **Listeners on the LAN.** Basic credentials are sent unencrypted between client and proxy. Anyone who can capture that traffic can read them. Do not reuse an important password.

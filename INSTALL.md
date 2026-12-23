@@ -109,7 +109,7 @@ systemctl --user try-restart ipv6-connect-proxy.service
 make uninstall
 ```
 
-This turns the proxy off and removes the programs and units. Your settings file is kept.
+This turns the proxy off and removes the programs and units. Your settings file and log files are kept.
 
 Open shells keep the proxy variables until you close them or run:
 

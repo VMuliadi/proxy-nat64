@@ -48,6 +48,18 @@ PROXY_BIND=127.0.0.1
 #NAT64_TIMEOUT=5
 #NAT64_DOWN_TTL=60
 
+# --- Log file and metrics ---
+
+# One JSON line per connection. A plain name goes in ~/.local/state/ipv6-proxy
+# (/var/log/ipv6-proxy with --system). Empty: no file. The file records which
+# sites each client visits.
+LOG_FILE=access.log
+# Old daily files to keep. 0 keeps all.
+#LOG_KEEP_DAYS=14
+# Prometheus metrics are at /metrics. Client addresses with their own label;
+# later ones are counted as "other".
+#METRICS_MAX_CLIENTS=256
+
 # --- Control script ---
 
 # systemd user services to route through the proxy, separated by spaces.

@@ -14,6 +14,9 @@ CapabilityBoundingSet=
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes
+# /var/log/ipv6-proxy, owned by the temporary account, for LOG_FILE
+LogsDirectory=ipv6-proxy
+LogsDirectoryMode=0700
 PrivateTmp=yes
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
 
