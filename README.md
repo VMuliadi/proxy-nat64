@@ -12,10 +12,10 @@ Clients that only speak IPv4, or that need IPv4-only sites, connect to the proxy
 | `ipv6-proxy` | Bash control script: enable, disable, status, auto-revert, interactive menu. |
 | `ipv6-proxy.conf.example` | All settings with their defaults. |
 | `systemd/ipv6-connect-proxy.service` | User unit that runs the proxy. |
+| `systemd/ipv6-proxy-watch.service`, `.timer` | Auto-revert check, every 5 minutes. |
 | `systemd/system/` | Units for system-wide mode. |
 | `contrib/macos/` | `launchd` sample. |
 | `tests/`, `Makefile` | `make test`, `make lint`, `make install`. |
-| `systemd/ipv6-proxy-watch.service`, `.timer` | Auto-revert check, every 5 minutes. |
 
 ## How it works
 
@@ -153,7 +153,8 @@ Then `chmod 600 ~/.config/ipv6-proxy.conf`, run `ipv6-proxy on`, and use `http:/
 ### SOCKS5 and health
 
 ```bash
-curl --socks5-hostname 127.0.0.1:18118 https://www.google.com/
+curl -x socks5h://127.0.0.1:18118 https://www.google.com/     # the proxy resolves the name
+ssh -o ProxyCommand='nc -X 5 -x 127.0.0.1:18118 %h %p' user@host   # needs ALLOWED_PORTS to include 22
 curl --noproxy '*' http://127.0.0.1:18118/health
 ```
 
@@ -167,7 +168,7 @@ With `LOG_FILE=access.log` (on in the example settings) the proxy writes one JSO
 {"time":"2026-12-23T10:15:02+07:00","client":"192.168.1.50","protocol":"connect","host":"github.com","port":443,"route":"nat64","result":"ok","status":200,"sent":1907,"received":543914,"connect_ms":412,"duration_ms":3120}
 ```
 
-`result` is one of `ok`, `idle`, `stopped`, `bad_request`, `port_refused`, `destination_refused`, `auth_failed`, `upstream_failed`, `over_limit` or `client_rejected` or `client_blocked`. `status` is the matching HTTP code (`0` for a rejected or blocked client). Those two are written at most once a minute per address. A connection is written when it ends.
+`result` is one of `ok`, `idle`, `stopped`, `bad_request`, `port_refused`, `destination_refused`, `auth_failed`, `upstream_failed`, `over_limit`, `client_rejected` or `client_blocked`. `status` is the matching HTTP code (`0` for a rejected or blocked client). Those two are written at most once a minute per address. A connection is written when it ends.
 
 ```bash
 # failed connections today, per client and reason

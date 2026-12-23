@@ -86,6 +86,29 @@ journalctl --user -u ipv6-connect-proxy.service -n 20
 
 `curl` should print a status other than `000`. The log line for the request shows the route used: `v6`, `v4` or `nat64`.
 
+### Log and metrics
+
+The settings file that `make install` creates has `LOG_FILE=access.log` on.
+
+```bash
+tail -n 3 ~/.local/state/ipv6-proxy/access.log
+curl --noproxy '*' -s http://127.0.0.1:18118/metrics | head
+```
+
+For Prometheus, see [README](README.md#prometheus-metrics).
+
+## When IPv4 returns
+
+Nothing to do if you used `on`. After 3 checks in a row with IPv4 up (about 15 minutes), the timer removes the proxy variables and restarts the routed services. `ipv6-proxy status` then shows `global:  off`.
+
+If other machines used the proxy in the last 24 hours, it keeps running for them and `status` shows a `drain:` line. Remove the proxy setting on those machines. To stop the proxy at once, which cuts them off:
+
+```bash
+ipv6-proxy off --force
+```
+
+The report is in `~/.local/state/ipv6-proxy/revert.log`. Shells that were already open keep the variables; see [Uninstall](#uninstall) for the `unset` command.
+
 ## Optional: run without a login session
 
 User services normally stop at logout and start at login. To keep the proxy running from boot:
@@ -244,7 +267,12 @@ systemctl --user list-timers ipv6-proxy-watch.timer
 
 ## Upgrade
 
-Before upgrading from 0.2.0 or earlier: only ports 80 and 443 are now allowed. Set `ALLOWED_PORTS` if your programs use others.
+`make install` keeps your settings file, so new settings are not added to it.
+
+- From 0.2.0 or earlier: only ports 80 and 443 are now allowed. Set `ALLOWED_PORTS` if your programs use others.
+- From 0.5.0 or earlier: add `LOG_FILE=access.log` to get the log file.
+
+The restart drops open connections.
 
 Repeat step 2 from the new version, then:
 
@@ -275,6 +303,8 @@ unset HTTPS_PROXY https_proxy HTTP_PROXY http_proxy NO_PROXY no_proxy NODE_USE_E
 | `403` on an unusual port | The port is not in `ALLOWED_PORTS`. |
 | `503` | A connection limit was reached. |
 | Log says `rejected client` | The client IP is not in `ALLOWED_CLIENTS`. |
+| Log says `blocked client` | The client IP is in `BLOCKED_CLIENTS`. Run `ipv6-proxy unblock ADDRESS`. |
+| `status` shows `log:     no file` | `LOG_FILE` is empty. Set it and run `ipv6-proxy on`. |
 | `403 Forbidden` | The destination is a private or local address. Add it to `NO_PROXY` on the client, or to `ALLOWED_DESTINATIONS`. |
 | `502 Bad Gateway` | No route worked. The log line contains the error. |
 | `off` refuses to run | IPv4 is still down. Use `off --force` to override. |
