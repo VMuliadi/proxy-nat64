@@ -23,13 +23,14 @@
 # Test hooks: WATCH_FAKE_V4=up|down, WATCH_FAKE_LAN=yes|no, WATCH_DRY=1
 set -euo pipefail
 
-VERSION=0.2.0
+VERSION=0.3.0
 CONFDIR="${XDG_CONFIG_HOME:-$HOME/.config}"
 CONFIG="$CONFDIR/ipv6-proxy.conf"
 # Settings the file may contain. Those of the proxy itself are validated by the proxy.
 KNOWN="PROXY_BIND PROXY_PORT ALLOWED_CLIENTS ALLOWED_DESTINATIONS NAT64_PREFIXES DIAL_TIMEOUT
   V4_TIMEOUT V4_DOWN_TTL NAT64_TIMEOUT NAT64_DOWN_TTL SHUTDOWN_GRACE PROXY_SERVICES
-  PROXY_SERVICE_VARS NO_PROXY_LIST CHECK_URL CHECK_URL_V4ONLY WATCH_NEEDED DRAIN_HOURS"
+  PROXY_SERVICE_VARS NO_PROXY_LIST CHECK_URL CHECK_URL_V4ONLY WATCH_NEEDED DRAIN_HOURS
+  ALLOWED_PORTS MAX_CONNECTIONS MAX_PER_CLIENT IDLE_TIMEOUT PROXY_AUTH PROXY_AUTH_EXEMPT"
 CONFIG_ERRORS=0
 
 # The file is parsed, never executed, the same way systemd reads an EnvironmentFile:
@@ -58,12 +59,16 @@ read_config() {
     export "${name?}"
   done < "$CONFIG"
 }
+# Only the file counts: the proxy service does not see the caller's environment.
+# shellcheck disable=SC2086
+unset $KNOWN
 read_config
 
 PROXY_BIND="${PROXY_BIND:-127.0.0.1}"
 PROXY_PORT="${PROXY_PORT:-18118}"
 PROXY_SERVICES="${PROXY_SERVICES:-}"
 PROXY_SERVICE_VARS="${PROXY_SERVICE_VARS:-}"
+PROXY_AUTH="${PROXY_AUTH:-}"
 NO_PROXY_LIST="${NO_PROXY_LIST:-localhost,127.0.0.1,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,100.64.0.0/10,.local,.lan,.ts.net}"
 CHECK_URL="${CHECK_URL:-https://www.google.com/}"
 CHECK_URL_V4ONLY="${CHECK_URL_V4ONLY:-https://github.com/}"
@@ -110,12 +115,22 @@ check_config() {
     value=${!name}
     [[ $value =~ ^https?://[^[:space:]]+$ ]] || bad "$name" "$value" "must be an http:// or https:// URL"
   done
+  if [ -n "$PROXY_AUTH" ] && [ -n "$(find -L "$CONFIG" -perm /044)" ]; then
+    echo "PROXY_AUTH: $CONFIG is readable by other users; run: chmod 600 $CONFIG" >&2
+    CONFIG_ERRORS=1
+  fi
   if [ -f "$PROXY_BIN" ]; then
     python3 "$PROXY_BIN" --check-config || CONFIG_ERRORS=1
   else
     echo "warning: $PROXY_BIN not found, proxy settings not checked" >&2
   fi
   [ "$CONFIG_ERRORS" -eq 0 ]
+}
+
+# With authentication on, the URL may need credentials. The proxy program decides.
+use_credentials() {
+  [ -n "$PROXY_AUTH" ] || return 0
+  PROXY_URL=$(python3 "$PROXY_BIN" --local-proxy-url)
 }
 
 # HTTP status of a direct (-4/-6) or proxied (-x URL) request; 000 = unreachable.
@@ -137,7 +152,9 @@ lan_in_use() {
   case "${WATCH_FAKE_LAN:-}" in yes) return 0 ;; no) return 1 ;; esac
   local lines n
   lines=$(journalctl --user -u "$PROXY_UNIT" -o cat --since "-${DRAIN_HOURS}h" 2>/dev/null) || return 0
-  n=$(printf '%s\n' "$lines" | grep -E '^([0-9]+\.){3}[0-9]+ ' | grep -v -c -e '^127\.' -e ' rejected client$') || true
+  # connection lines only (they have tx=), without loopback and failed logins
+  n=$(printf '%s\n' "$lines" | grep -E '^[0-9a-fA-F:.]+ .* tx=' |
+    grep -v -c -E -e '^(127\.|::1 )' -e ' 407$') || true
   [ "$n" -gt 0 ]
 }
 
@@ -148,10 +165,11 @@ stop_proxy() {
 }
 
 check() {
+  use_credentials || echo "warning: no proxy credentials, check the settings" >&2
   echo "check via IPv4:  $(http_code "$CHECK_URL" --noproxy '*' -4)  $CHECK_URL"
   echo "check via IPv6:  $(http_code "$CHECK_URL" --noproxy '*' -6)  $CHECK_URL"
-  echo "check via proxy: $(http_code "$CHECK_URL" --noproxy '' -x "$PROXY_URL")  $CHECK_URL"
-  echo "IPv4-only site via proxy: $(http_code "$CHECK_URL_V4ONLY" --noproxy '' -x "$PROXY_URL")  $CHECK_URL_V4ONLY"
+  echo "check via proxy: $(http_code "$CHECK_URL" --noproxy '' -K - <<<"proxy = \"$PROXY_URL\"")  $CHECK_URL"
+  echo "IPv4-only site via proxy: $(http_code "$CHECK_URL_V4ONLY" --noproxy '' -K - <<<"proxy = \"$PROXY_URL\"")  $CHECK_URL_V4ONLY"
 }
 
 # The proxy variables, one NAME=value per line.
@@ -163,15 +181,24 @@ proxy_env() {
 }
 
 # User-global proxy: systemd user manager (new user services), environment.d
-# (future login sessions), and a sourceable file for shells.
+# (future login sessions), and a sourceable file for shells. The files may hold
+# a password, so only the owner can read them.
 global_on() {
-  local vars
-  mapfile -t vars < <(proxy_env)
+  local line
+  use_credentials
   mkdir -p "$(dirname "$ENVD")"
-  { echo "# TEMPORARY: IPv4 WAN outage. Managed by ipv6-proxy."; proxy_env; } > "$ENVD"
-  proxy_env | sed 's/^/export /' > "$SHELL_ENV"
+  rm -f "$ENVD" "$SHELL_ENV"
+  (
+    umask 077
+    { echo "# TEMPORARY: IPv4 WAN outage. Managed by ipv6-proxy."; proxy_env; } > "$ENVD"
+    proxy_env | sed "s/^\([^=]*\)=\(.*\)$/export \1='\2'/" > "$SHELL_ENV"
+  )
   systemctl --user daemon-reload   # re-run the environment.d generator so stale vars drop out
-  systemctl --user set-environment "${vars[@]}"
+  (
+    # import, not set-environment: values stay out of the process list
+    while IFS= read -r line; do export "${line?}"; done < <(proxy_env)
+    systemctl --user import-environment "${PROXY_VARS[@]}"
+  )
   echo "global proxy on: $ENVD, $SHELL_ENV, systemd --user env"
   echo "shells: run '. $SHELL_ENV' (existing shells/services keep old env until restarted)"
 }
@@ -200,14 +227,20 @@ wanted_services() {
 }
 
 write_dropin() {
-  local dir="$UNITDIR/$1.d" v
+  local dir="$UNITDIR/$1.d" v url
+  use_credentials
+  url=${PROXY_URL//%/%%}   # '%' is special in unit files
   mkdir -p "$dir"
-  {
+  rm -f "$dir/ipv6-proxy.conf"
+  (
+    umask 077
+    {
     echo "# TEMPORARY: IPv4 WAN outage. Managed by ipv6-proxy ('ipv6-proxy off' removes it)."
     printf '[Unit]\nWants=%s\nAfter=%s\n\n[Service]\n' "$PROXY_UNIT" "$PROXY_UNIT"
-    proxy_env | sed 's/.*/Environment="&"/'
-    for v in $PROXY_SERVICE_VARS; do echo "Environment=\"$v=$PROXY_URL\""; done
-  } > "$dir/ipv6-proxy.conf"
+    proxy_env | sed 's/%/%%/g; s/.*/Environment="&"/'
+    for v in $PROXY_SERVICE_VARS; do echo "Environment=\"$v=$url\""; done
+    } > "$dir/ipv6-proxy.conf"
+  )
 }
 
 remove_dropins() {
@@ -345,6 +378,7 @@ case "${1:-on}" in
   status)
     echo "config:  $CONFIG ($([ -f "$CONFIG" ] && echo present || echo "absent, using defaults"))"
     echo "proxy:   $(systemctl --user is-active "$PROXY_UNIT" 2>/dev/null || true), $(systemctl --user is-enabled "$PROXY_UNIT" 2>/dev/null || true), bind $(ss -Hltn "sport = :$PROXY_PORT" 2>/dev/null | awk 'NR==1{print $4}')"
+    echo "auth:    $([ -n "$PROXY_AUTH" ] && echo on || echo off)"
     echo "watch:   timer $(systemctl --user is-active "$WATCH_TIMER" 2>/dev/null || true)"
     [ -f "$DRAIN_FLAG" ] && echo "drain:   proxy kept for LAN clients ($DRAIN_FLAG)"
     echo "global:  $([ -f "$ENVD" ] && echo on || echo off) ($ENVD)"

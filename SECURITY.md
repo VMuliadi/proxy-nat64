@@ -1,0 +1,23 @@
+# Security
+
+## Reporting a problem
+
+Report vulnerabilities privately with **Security → Report a vulnerability** on the repository's GitHub page. Do not open a public issue. Include the version (`ipv6-proxy --version`), the settings with passwords removed, and steps to reproduce.
+
+## What protects the proxy
+
+1. It listens on `127.0.0.1` unless you run `lan-on`.
+2. Only addresses in `ALLOWED_CLIENTS` may connect.
+3. Optional password authentication (`PROXY_AUTH`).
+4. Non-global destinations are refused unless listed in `ALLOWED_DESTINATIONS`.
+5. Only ports in `ALLOWED_PORTS` can be reached. The default is 80 and 443.
+6. Connection limits and an idle timeout.
+
+## What it does not protect against
+
+- **Listeners on the LAN.** Basic credentials are sent unencrypted between client and proxy. Anyone who can capture that traffic can read them. Do not reuse an important password.
+- **Other users on the same host.** With the default `PROXY_AUTH_EXEMPT`, any local account can use the proxy without a password.
+- **Password guessing.** Failed logins are logged but not slowed down or blocked. Use long random passwords.
+- **The NAT64 gateway.** The default gateways are run by third parties. They see destination addresses and any unencrypted traffic.
+- **Plain HTTP.** The proxy and every network on the way can read it.
+- **The internet.** This proxy is not built to be exposed to it. Do not add public networks to `ALLOWED_CLIENTS`.

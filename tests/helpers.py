@@ -42,7 +42,7 @@ class Proxy:
     def __init__(self, **settings):
         self.port = free_port()
         env = {"PROXY_PORT": str(self.port), "ALLOWED_DESTINATIONS": "127.0.0.0/8",
-               "NAT64_PREFIXES": ""}
+               "NAT64_PREFIXES": "", "ALLOWED_PORTS": "*"}
         env.update(settings)
         self.logfile = tempfile.NamedTemporaryFile("w+", delete=False)
         self.proc = subprocess.Popen([sys.executable, str(PROXY)], env=clean_env(**env),
@@ -59,7 +59,11 @@ class Proxy:
     def connect(self, host="127.0.0.1", family=socket.AF_INET):
         s = socket.socket(family)
         s.settimeout(10)
-        s.connect((host, self.port))
+        try:
+            s.connect((host, self.port))
+        except OSError:
+            s.close()
+            raise
         return s
 
     def request(self, data, **kw):

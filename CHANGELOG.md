@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.0
+
+- **Changed default:** only destination ports 80 and 443 are allowed. See `ALLOWED_PORTS`.
+- Connection limits (`MAX_CONNECTIONS`, `MAX_PER_CLIENT`) and `IDLE_TIMEOUT`.
+- Optional authentication: `PROXY_AUTH`, `PROXY_AUTH_EXEMPT`.
+- `SECURITY.md`.
+
 ## 0.2.0
 
 - Malformed `CONNECT` targets get `400`.
