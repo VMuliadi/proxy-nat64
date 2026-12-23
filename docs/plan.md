@@ -15,7 +15,7 @@ Covers every gap found in the project review. Authentication is included as an o
 | 6.3 License name | Unchanged, no change requested |
 | 6.4 Serena config | Not done, needs the owner's approval |
 | 7 Client whitelist and blacklist | Done, 0.7.0. Not yet installed on this machine. System mode reload is tested with stand-ins only. |
-| 8 Log file and metrics | Done, 0.6.0, live on this machine. No Prometheus server has scraped it yet. 0.6.1 fixes a parsing fault found by the new log. |
+| 8 Log file and metrics | Done, 0.6.0, live on this machine. Prometheus 2.53.3 scraped it on 2026-12-23 and its queries returned data. 0.6.1 fixes a parsing fault found by the new log. |
 
 Phases are in working order: each one depends on the phases before it. Sizes are rough: S is under an hour, M is a few hours, L is a day or more.
 
