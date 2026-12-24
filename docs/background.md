@@ -29,7 +29,7 @@ flowchart LR
     G -- IPv4 --> F[IPv4-only site]
 ```
 
-The proxy is a temporary measure. When IPv4 returns, `ansible-playbook ansible/ipv6-proxy.yml -e cmd=stop` removes the setup.
+The proxy is a temporary measure. When IPv4 returns, `ansible-playbook playbooks/ipv6-proxy.yml -e cmd=stop` removes the setup.
 
 ## How the project developed
 

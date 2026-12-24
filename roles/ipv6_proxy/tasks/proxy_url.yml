@@ -1,0 +1,16 @@
+---
+# With authentication on, the URL may need credentials. The proxy program decides.
+- name: Read the proxy URL
+  ansible.builtin.command:
+    argv: "{{ ipv6_proxy_cli + ['--local-proxy-url'] }}"
+  register: ipv6_proxy_url_result
+  changed_when: false
+  failed_when: ipv6_proxy_url_result.rc != 0 and ipv6_proxy_action != 'status'
+  no_log: true
+
+- name: Remember the proxy URL
+  ansible.builtin.set_fact:
+    ipv6_proxy_url: >-
+      {{ ipv6_proxy_url_result.stdout if ipv6_proxy_auth_on | bool and ipv6_proxy_url_result.rc == 0
+         else 'http://' + ipv6_proxy_host + ':' + ipv6_proxy_port }}
+  no_log: true

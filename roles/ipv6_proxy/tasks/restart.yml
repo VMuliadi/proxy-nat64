@@ -1,0 +1,42 @@
+---
+# A failure is reported but does not stop the others.
+- name: Restart the services
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    state: restarted
+    scope: "{{ ipv6_proxy_scope }}"
+  loop: "{{ ipv6_proxy_restart_list }}"
+  register: ipv6_proxy_restarts
+  no_log: true    # the result holds the unit's Environment=
+  ignore_errors: true    # not failed_when: the result must still say it failed
+
+# the module only starts a unit that is reloading, which does nothing
+- name: Find the services that were reloading
+  ansible.builtin.set_fact:
+    ipv6_proxy_reloading: >-
+      {{ ipv6_proxy_restarts.results | selectattr('status.ActiveState', 'defined')
+         | selectattr('status.ActiveState', 'equalto', 'reloading') | map(attribute='item') | list }}
+
+- name: Restart the services that were reloading
+  ansible.builtin.command:
+    argv: "{{ ipv6_proxy_systemctl + ['restart', item] }}"
+  environment: "{{ ipv6_proxy_systemctl_env }}"
+  loop: "{{ ipv6_proxy_reloading }}"
+  register: ipv6_proxy_rerestarts
+  changed_when: true
+  ignore_errors: true
+
+- name: Note the services that did not restart
+  ansible.builtin.set_fact:
+    ipv6_proxy_restart_failures: >-
+      {{ (ipv6_proxy_restarts.results | select('failed') | map(attribute='item') | list)
+         + (ipv6_proxy_rerestarts.results | default([]) | select('failed') | map(attribute='item') | list) }}
+
+- name: Report the restarts
+  ansible.builtin.debug:
+    msg: >-
+      {{ 'restarted: ' + item.item if item.item not in ipv6_proxy_restart_failures
+         else 'could not restart ' + item.item + '; check: ' + ipv6_proxy_journalctl + ' -u ' + item.item }}
+  loop: "{{ ipv6_proxy_restarts.results }}"
+  loop_control:
+    label: "{{ item.item }}"

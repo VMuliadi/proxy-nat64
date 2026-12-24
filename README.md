@@ -9,7 +9,9 @@ Clients that only speak IPv4, or that need IPv4-only sites, connect to the proxy
 | File | Purpose |
 | --- | --- |
 | `ipv6-connect-proxy.py` | The proxy. Python 3 standard library only. |
-| `ansible/` | Playbook: install, uninstall, start, stop, status, client lists. |
+| `playbooks/` | Playbook: install, uninstall, start, stop, status, client lists. |
+| `roles/ipv6_proxy/` | Ansible role that the playbook runs. |
+| `ansible/` | Old playbook path, deprecated: removed in the next release. |
 | `ipv6-proxy.conf.example` | All settings with their defaults. |
 | `systemd/ipv6-connect-proxy.service` | User unit that runs the proxy. |
 | `systemd/system/` | Units for system-wide mode. |
@@ -69,7 +71,7 @@ Without systemd only the proxy itself runs: see [without systemd](docs/without-s
 Run all commands from the root of this repository.
 
 ```bash
-ansible-playbook ansible/ipv6-proxy.yml -e cmd=install
+ansible-playbook playbooks/ipv6-proxy.yml -e cmd=install
 ```
 
 See [INSTALL.md](INSTALL.md) for LAN access, verification, upgrade, uninstall and troubleshooting.
@@ -79,9 +81,9 @@ See [INSTALL.md](INSTALL.md) for LAN access, verification, upgrade, uninstall an
 The playbook runs on this host only. Choose what it does with `-e cmd=COMMAND`:
 
 ```bash
-ansible-playbook ansible/ipv6-proxy.yml -e cmd=start
-ansible-playbook ansible/ipv6-proxy.yml -e cmd=status
-ansible-playbook ansible/ipv6-proxy.yml -e cmd=stop
+ansible-playbook playbooks/ipv6-proxy.yml -e cmd=start
+ansible-playbook playbooks/ipv6-proxy.yml -e cmd=status
+ansible-playbook playbooks/ipv6-proxy.yml -e cmd=stop
 ```
 
 | `cmd` | Effect |
@@ -115,7 +117,7 @@ curl -x http://127.0.0.1:18118 https://www.google.com/ -o /dev/null -w '%{http_c
 
 ### Routing services
 
-To route systemd user services through the proxy, list them in `~/.config/ipv6-proxy.conf` and run `ansible-playbook ansible/ipv6-proxy.yml -e cmd=start`:
+To route systemd user services through the proxy, list them in `~/.config/ipv6-proxy.conf` and run `ansible-playbook playbooks/ipv6-proxy.yml -e cmd=start`:
 
 ```sh
 PROXY_SERVICES="my-bot sync-agent"
@@ -132,11 +134,11 @@ PROXY_SERVICE_VARS="MYBOT_PROXY_URL"
 `ALLOWED_CLIENTS` is the whitelist and `BLOCKED_CLIENTS` the blacklist. The blacklist always wins. A blocked client is dropped at once: nothing is read and nothing is sent back.
 
 ```bash
-ansible-playbook ansible/ipv6-proxy.yml -e cmd=block -e address=192.168.1.50       # or a network: 192.168.1.0/24
-ansible-playbook ansible/ipv6-proxy.yml -e cmd=unblock -e address=192.168.1.50
-ansible-playbook ansible/ipv6-proxy.yml -e cmd=allow -e address=203.0.113.0/24
-ansible-playbook ansible/ipv6-proxy.yml -e cmd=disallow -e address=203.0.113.0/24
-ansible-playbook ansible/ipv6-proxy.yml -e cmd=clients
+ansible-playbook playbooks/ipv6-proxy.yml -e cmd=block -e address=192.168.1.50       # or a network: 192.168.1.0/24
+ansible-playbook playbooks/ipv6-proxy.yml -e cmd=unblock -e address=192.168.1.50
+ansible-playbook playbooks/ipv6-proxy.yml -e cmd=allow -e address=203.0.113.0/24
+ansible-playbook playbooks/ipv6-proxy.yml -e cmd=disallow -e address=203.0.113.0/24
+ansible-playbook playbooks/ipv6-proxy.yml -e cmd=clients
 ```
 
 These edit the settings file and reload the proxy, without a restart. Open connections from a client that is no longer let in are closed; others continue. The commands refuse to block this host or to empty the whitelist.
@@ -153,7 +155,7 @@ Off by default. To require one from LAN clients:
 PROXY_AUTH=alice:a-long-random-password
 ```
 
-Then `chmod 600 ~/.config/ipv6-proxy.conf`, run `ansible-playbook ansible/ipv6-proxy.yml -e cmd=start`, and use `http://alice:PASSWORD@HOST:18118` on the client. Programs on the host itself need no password (`PROXY_AUTH_EXEMPT`).
+Then `chmod 600 ~/.config/ipv6-proxy.conf`, run `ansible-playbook playbooks/ipv6-proxy.yml -e cmd=start`, and use `http://alice:PASSWORD@HOST:18118` on the client. Programs on the host itself need no password (`PROXY_AUTH_EXEMPT`).
 
 ### SOCKS5 and health
 
@@ -170,8 +172,8 @@ curl --noproxy '*' http://127.0.0.1:18118/health
 The log file and Prometheus metrics are on by default. Choose at install or start:
 
 ```bash
-ansible-playbook ansible/ipv6-proxy.yml -e cmd=install -e monitoring=false   # off
-ansible-playbook ansible/ipv6-proxy.yml -e cmd=start -e monitoring=true      # on again
+ansible-playbook playbooks/ipv6-proxy.yml -e cmd=install -e monitoring=false   # off
+ansible-playbook playbooks/ipv6-proxy.yml -e cmd=start -e monitoring=true      # on again
 ```
 
 The choice is saved as `MONITORING=0` or `1` in the settings file. Without the variable, the setting stays as it is. Off means no log file and `404` on `/metrics`; `/health` and the log lines on stdout stay.
@@ -232,7 +234,7 @@ The first 256 client addresses get their own `client` label (`METRICS_MAX_CLIENT
 
 ```bash
 sudo make install-system
-sudo ansible-playbook ansible/ipv6-proxy.yml -e cmd=start -e system=true
+sudo ansible-playbook playbooks/ipv6-proxy.yml -e cmd=start -e system=true
 ```
 
 This uses `/etc/ipv6-proxy.conf` and system units, and routes system services in `PROXY_SERVICES`. The proxy runs under a temporary unprivileged account. System mode has not been tested on a real system, only with stand-ins.
@@ -268,7 +270,7 @@ Settings are read from `~/.config/ipv6-proxy.conf` (`/etc/ipv6-proxy.conf` with 
 | `CHECK_URL` | `https://www.google.com/` | Reachability test. Must work over IPv4 and IPv6. |
 | `CHECK_URL_V4ONLY` | `https://github.com/` | IPv4-only site tested by `status`. |
 
-Run `ansible-playbook ansible/ipv6-proxy.yml -e cmd=start` again after a change. The proxy itself reads its settings from the environment, so it also runs without systemd:
+Run `ansible-playbook playbooks/ipv6-proxy.yml -e cmd=start` again after a change. The proxy itself reads its settings from the environment, so it also runs without systemd:
 
 ```bash
 PROXY_PORT=8080 python3 ipv6-connect-proxy.py

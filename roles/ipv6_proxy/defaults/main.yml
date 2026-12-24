@@ -1,0 +1,36 @@
+---
+ipv6_proxy_action: >-
+  {{ {'start': 'on', 'stop': 'off'}.get(cmd | default('on'), cmd | default('on')) }}
+ipv6_proxy_system_mode: "{{ system | default(false) | bool }}"
+# For 'make install-system DESTDIR=...' and the tests: moves every system path under
+# another directory and skips the root check.
+ipv6_proxy_root_dir: "{{ proxy_root | default('') }}"
+ipv6_proxy_home_dir: "{{ lookup('ansible.builtin.env', 'HOME') }}"
+ipv6_proxy_conf_dir: >-
+  {{ (ipv6_proxy_root_dir + '/etc') if ipv6_proxy_system_mode
+     else (lookup('ansible.builtin.env', 'XDG_CONFIG_HOME') or ipv6_proxy_home_dir + '/.config') }}
+ipv6_proxy_config_file: "{{ ipv6_proxy_conf_dir }}/ipv6-proxy.conf"
+ipv6_proxy_bin: "{{ role_path }}/../../ipv6-connect-proxy.py"
+# -I: import nothing from the folder of the program
+ipv6_proxy_cli: [python3, -I, "{{ ipv6_proxy_bin }}", --config, "{{ ipv6_proxy_config_file }}"]
+ipv6_proxy_unit: ipv6-connect-proxy.service
+ipv6_proxy_scope: "{{ 'system' if ipv6_proxy_system_mode else 'user' }}"
+# 'systemctl --user' needs XDG_RUNTIME_DIR. systemd_service sets it, commands do not.
+ipv6_proxy_systemctl_env: >-
+  {{ {} if ipv6_proxy_system_mode else {'XDG_RUNTIME_DIR': lookup('ansible.builtin.env', 'XDG_RUNTIME_DIR')
+     or '/run/user/' ~ lookup('ansible.builtin.pipe', 'id -u')} }}
+ipv6_proxy_systemctl: "{{ ['systemctl'] if ipv6_proxy_system_mode else ['systemctl', '--user'] }}"
+ipv6_proxy_journalctl: "{{ 'journalctl' if ipv6_proxy_system_mode else 'journalctl --user' }}"
+# shown when systemctl fails on the proxy: its own error is hidden by no_log
+# one line each: long lines get folded in the output
+ipv6_proxy_unit_hint: "run cmd=install first\ncheck: {{ ipv6_proxy_journalctl }} -u {{ ipv6_proxy_unit }}"
+ipv6_proxy_unit_dir: "{{ (ipv6_proxy_root_dir + '/etc/systemd/system') if ipv6_proxy_system_mode else ipv6_proxy_conf_dir + '/systemd/user' }}"
+ipv6_proxy_environment_d: >-
+  {{ (ipv6_proxy_root_dir + '/etc' if ipv6_proxy_system_mode else ipv6_proxy_conf_dir) + '/environment.d/90-ipv6-proxy.conf' }}
+ipv6_proxy_shell_env: >-
+  {{ (ipv6_proxy_root_dir + '/etc/profile.d/ipv6-proxy.sh') if ipv6_proxy_system_mode
+     else ipv6_proxy_conf_dir + '/ipv6-proxy.env' }}
+# every login shell reads the system files; they never hold a password
+ipv6_proxy_env_mode: "{{ '0644' if ipv6_proxy_system_mode else '0600' }}"
+ipv6_proxy_all_services: "{{ ipv6_proxy_routed_services | union(ipv6_proxy_wanted_services) | sort }}"
+ipv6_proxy_var_names: [HTTPS_PROXY, https_proxy, HTTP_PROXY, http_proxy, NO_PROXY, no_proxy, NODE_USE_ENV_PROXY]

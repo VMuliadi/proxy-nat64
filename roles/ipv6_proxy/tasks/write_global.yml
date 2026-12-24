@@ -1,0 +1,49 @@
+---
+- name: Create the folders
+  ansible.builtin.file:
+    path: "{{ item | dirname }}"
+    state: directory
+    mode: "{{ '0755' if ipv6_proxy_system_mode else ('0700' if item == ipv6_proxy_environment_d else omit) }}"
+  loop: ["{{ ipv6_proxy_environment_d }}", "{{ ipv6_proxy_shell_env }}"]
+
+# A new file has umask permissions for a moment. This one is in a folder that
+# others may read, so it must exist before a password goes in.
+- name: Create the shell file, unless there is one
+  ansible.builtin.copy:
+    dest: "{{ ipv6_proxy_shell_env }}"
+    content: ""
+    mode: "{{ ipv6_proxy_env_mode }}"
+    force: false
+
+- name: Write the environment.d file
+  ansible.builtin.template:
+    src: environment.d.conf.j2
+    dest: "{{ ipv6_proxy_environment_d }}"
+    mode: "{{ ipv6_proxy_env_mode }}"
+  no_log: true
+
+- name: Write the shell file
+  ansible.builtin.template:
+    src: ipv6-proxy.env.j2
+    dest: "{{ ipv6_proxy_shell_env }}"
+    mode: "{{ ipv6_proxy_env_mode }}"
+  no_log: true
+
+- name: Reload the systemd manager
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+    scope: "{{ ipv6_proxy_scope }}"
+
+# Read from the file, so a password never appears in the process list.
+- name: Import the variables into the systemd manager
+  ansible.builtin.shell: >-
+    . {{ ipv6_proxy_shell_env | quote }} &&
+    {{ ipv6_proxy_systemctl | join(' ') }} import-environment {{ ipv6_proxy_var_names | join(' ') }}
+  environment: "{{ ipv6_proxy_systemctl_env }}"
+  changed_when: true
+
+- name: Say how to use it
+  ansible.builtin.debug:
+    msg:
+      - "global proxy on: {{ ipv6_proxy_environment_d }}, {{ ipv6_proxy_shell_env }}, systemd manager env"
+      - "shells: run '. {{ ipv6_proxy_shell_env }}' (existing shells and services keep the old environment until restarted)"

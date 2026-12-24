@@ -5,7 +5,8 @@ cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
 trap 'rm -r "$tmp"' EXIT
 mkdir -p "$tmp/home/.config" "$tmp/stub"
-printf '#!/bin/sh\n' > "$tmp/stub/systemctl"
+# systemd_service reads 'show' to see that the unit exists
+printf '#!/bin/sh\ncase " $* " in *" show "*) printf "LoadState=loaded\\nActiveState=active\\n" ;; esac\n' > "$tmp/stub/systemctl"
 printf '#!/bin/sh\nprintf 000\n' > "$tmp/stub/curl"
 chmod +x "$tmp"/stub/*
 unset XDG_CONFIG_HOME XDG_STATE_HOME
@@ -15,7 +16,7 @@ run() {
     printf '%-24s' "$*"
     local args=()
     for a in "$@"; do args+=(-e "$a"); done
-    time ansible-playbook ansible/ipv6-proxy.yml "${args[@]}" > "$tmp/out" 2>&1 || { cat "$tmp/out"; exit 1; }
+    time ansible-playbook playbooks/ipv6-proxy.yml "${args[@]}" > "$tmp/out" 2>&1 || { cat "$tmp/out"; exit 1; }
 }
 
 run cmd=check-config

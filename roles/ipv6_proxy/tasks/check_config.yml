@@ -1,0 +1,93 @@
+---
+- name: Check the service and variable names
+  ansible.builtin.assert:
+    that:
+      - ipv6_proxy_services | reject('match', '^[A-Za-z0-9:_.@\\-]+$') | list | length == 0
+    fail_msg: "PROXY_SERVICES: not a unit name: {{ ipv6_proxy_services | join(' ') }}"
+    quiet: true
+  register: ipv6_proxy_names_ok
+  ignore_errors: true
+
+- name: Check the variable names
+  ansible.builtin.assert:
+    that:
+      - ipv6_proxy_service_vars | reject('match', '^[A-Za-z_][A-Za-z0-9_]*$') | list | length == 0
+    fail_msg: "PROXY_SERVICE_VARS: not a variable name: {{ ipv6_proxy_service_vars | join(' ') }}"
+    quiet: true
+  register: ipv6_proxy_vars_ok
+  ignore_errors: true
+
+# A quote would end the value in a unit file and add variables of its own.
+- name: Check the no-proxy list
+  ansible.builtin.assert:
+    that: ipv6_proxy_no_proxy_list is match('^[][A-Za-z0-9.,:/_* -]*$')
+    fail_msg: "NO_PROXY_LIST: only names, addresses and networks, separated by commas"
+    quiet: true
+  register: ipv6_proxy_no_proxy_ok
+  ignore_errors: true
+
+- name: Check the URLs
+  ansible.builtin.assert:
+    that: item.value is match('^https?://[^ ]+$')
+    fail_msg: "{{ item.name }}: must be an http:// or https:// URL: {{ item.value }}"
+    quiet: true
+  loop:
+    - {name: CHECK_URL, value: "{{ ipv6_proxy_check_url }}"}
+    - {name: CHECK_URL_V4ONLY, value: "{{ ipv6_proxy_check_url_v4only }}"}
+  register: ipv6_proxy_urls_ok
+  ignore_errors: true
+
+- name: Look at the settings file
+  ansible.builtin.stat:
+    path: "{{ ipv6_proxy_config_file }}"
+    follow: true
+  register: ipv6_proxy_config_stat
+
+- name: Check that a password is private
+  ansible.builtin.assert:
+    that: not (ipv6_proxy_config_stat.stat.rgrp or ipv6_proxy_config_stat.stat.roth)
+    fail_msg: "PROXY_AUTH: {{ ipv6_proxy_config_file }} is readable by other users; run: chmod 600 {{ ipv6_proxy_config_file }}"
+    quiet: true
+  when: ipv6_proxy_auth_on | bool
+  register: ipv6_proxy_private_ok
+  ignore_errors: true
+
+- name: Check the proxy settings
+  ansible.builtin.command:
+    argv: "{{ ipv6_proxy_cli + ['--check-config'] }}"
+  register: ipv6_proxy_ok
+  changed_when: false
+  failed_when: false
+
+- name: Show proxy setting errors
+  ansible.builtin.debug:
+    msg: "{{ ipv6_proxy_ok.stderr_lines }}"
+  when: ipv6_proxy_ok.rc != 0
+
+- name: Check that local programs need no password
+  when: ipv6_proxy_system_mode and ipv6_proxy_auth_on | bool and ipv6_proxy_ok.rc == 0
+  block:
+    - name: Read the local proxy URL
+      ansible.builtin.command:
+        argv: "{{ ipv6_proxy_cli + ['--local-proxy-url'] }}"
+      register: ipv6_proxy_local_url
+      changed_when: false
+      no_log: true
+    - name: Refuse a password in system files
+      ansible.builtin.assert:
+        that: "'@' not in ipv6_proxy_local_url.stdout"
+        fail_msg: "PROXY_AUTH_EXEMPT: system=true needs this host's address (127.0.0.0/8) in it"
+        quiet: true
+
+- name: Stop if any setting is wrong
+  ansible.builtin.assert:
+    that:
+      - ipv6_proxy_names_ok is succeeded
+      - ipv6_proxy_vars_ok is succeeded
+      - ipv6_proxy_no_proxy_ok is succeeded
+      - ipv6_proxy_urls_ok is succeeded
+      - ipv6_proxy_private_ok is skipped or ipv6_proxy_private_ok is succeeded
+      - ipv6_proxy_ok.rc == 0
+    fail_msg: "not changed: fix the settings in {{ ipv6_proxy_config_file }}"
+    success_msg: settings ok
+    quiet: "{{ ipv6_proxy_action != 'check-config' }}"

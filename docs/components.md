@@ -23,6 +23,8 @@ flowchart LR
     PROM[Prometheus] -- "GET /metrics" --> PROXY
 ```
 
+The playbook is `playbooks/ipv6-proxy.yml`; it runs the role in `roles/ipv6_proxy/`.
+
 The proxy does not need the playbook or systemd. It reads its settings from environment variables.
 
 ## Files created at run time

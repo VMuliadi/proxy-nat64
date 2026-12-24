@@ -1,0 +1,27 @@
+---
+# Handlers run in the order of this file: reload the units before any restart.
+# proxy_root is another system's folder: this manager has nothing to reload there.
+- name: Reload units
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+    scope: "{{ ipv6_proxy_scope }}"
+  when: not ipv6_proxy_root_dir
+
+- name: Restart the proxy
+  ansible.builtin.systemd_service:
+    name: "{{ ipv6_proxy_unit }}"
+    state: restarted
+    scope: "{{ ipv6_proxy_scope }}"
+  no_log: true    # the result holds the unit's Environment=
+  register: ipv6_proxy_restarted
+  ignore_errors: true    # reported after the flush, without the result
+
+# notified only when the proxy runs: 'reloaded' would start a stopped one
+- name: Reload the proxy
+  ansible.builtin.systemd_service:
+    name: "{{ ipv6_proxy_unit }}"
+    state: reloaded
+    scope: "{{ ipv6_proxy_scope }}"
+  no_log: true    # the result holds the unit's Environment=
+  register: ipv6_proxy_reloaded
+  ignore_errors: true    # reported after the flush, without the result
