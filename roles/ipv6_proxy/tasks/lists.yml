@@ -1,0 +1,59 @@
+---
+- name: Require an address
+  ansible.builtin.assert:
+    that: address | default('') | length > 0
+    fail_msg: "which address or network? add -e address=192.168.1.50 or address=192.168.1.0/24"
+    quiet: true
+
+- name: Choose the list and operation
+  ansible.builtin.set_fact:
+    ipv6_proxy_list_name: "{{ 'BLOCKED_CLIENTS' if ipv6_proxy_action in ['block', 'unblock'] else 'ALLOWED_CLIENTS' }}"
+    ipv6_proxy_list_op: "{{ 'add' if ipv6_proxy_action in ['block', 'allow'] else 'remove' }}"
+
+- name: Work out the new list
+  ansible.builtin.command:
+    argv: "{{ ipv6_proxy_cli + ['--edit-list', ipv6_proxy_list_name, ipv6_proxy_list_op, address | string] }}"
+  register: ipv6_proxy_edited
+  changed_when: false
+  failed_when: false
+
+- name: Stop if the change is refused
+  ansible.builtin.assert:
+    that: ipv6_proxy_edited.rc == 0
+    fail_msg: "not changed: {{ ipv6_proxy_edited.stderr }}"
+    quiet: true
+
+- name: Follow a linked settings file
+  ansible.builtin.stat:
+    path: "{{ ipv6_proxy_config_file }}"
+  register: ipv6_proxy_config_link
+
+- name: Write the list
+  ansible.builtin.include_tasks: set_config.yml
+  vars:
+    ipv6_proxy_setting_name: "{{ ipv6_proxy_list_name }}"
+    ipv6_proxy_setting_value: "{{ ipv6_proxy_edited.stdout }}"
+
+- name: See whether the proxy runs
+  ansible.builtin.command:
+    argv: "{{ ipv6_proxy_systemctl + ['is-active', '--quiet', ipv6_proxy_unit] }}"
+  environment: "{{ ipv6_proxy_systemctl_env }}"
+  register: ipv6_proxy_running
+  changed_when: ipv6_proxy_running.rc == 0    # a running proxy must read the new list
+  failed_when: false
+  notify: Reload the proxy
+
+# before the report, which says the change is applied
+- name: Reload the proxy now
+  ansible.builtin.meta: flush_handlers
+
+- name: Stop if the proxy did not reload
+  ansible.builtin.fail:
+    msg: "could not reload {{ ipv6_proxy_unit }}\n{{ ipv6_proxy_unit_hint }}"
+  when: ipv6_proxy_reloaded is defined and ipv6_proxy_reloaded is failed
+
+- name: Report
+  ansible.builtin.debug:
+    msg:
+      - "{{ ipv6_proxy_list_name }}={{ ipv6_proxy_edited.stdout }}"
+      - "{{ 'applied' if ipv6_proxy_running.rc == 0 else 'the proxy is not running; this applies when it starts' }}"

@@ -2,11 +2,11 @@
 # Turns /metrics and the log file on or off together. LOG_FILE is left as it is.
 - name: Follow a linked settings file
   ansible.builtin.stat:
-    path: "{{ config_file }}"
-  register: config_link
+    path: "{{ ipv6_proxy_config_file }}"
+  register: ipv6_proxy_config_link
 
 - name: Set monitoring
   ansible.builtin.include_tasks: set_config.yml
   vars:
-    setting_name: MONITORING
-    setting_value: "{{ '1' if monitoring | bool else '0' }}"
+    ipv6_proxy_setting_name: MONITORING
+    ipv6_proxy_setting_value: "{{ '1' if monitoring | bool else '0' }}"

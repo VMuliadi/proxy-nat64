@@ -1,0 +1,22 @@
+---
+# Route a user session, and optionally chosen systemd services, through the local
+# IPv6-first proxy while the IPv4 WAN is down. Run from the repository root:
+#
+#   ansible-playbook playbooks/ipv6-proxy.yml -e cmd=COMMAND
+#
+# cmd:    install, uninstall, start, stop, on (default), off (start = on, stop = off),
+#         global-on, global-off, lan-on, lan-off, status,
+#         block, unblock, allow, disallow, clients, check-config
+# force=true    let 'off' run while IPv4 is still down
+# monitoring=false|true  turn /metrics and the log file off or on (install, start)
+# no_auth=true  let 'lan-on' run without PROXY_AUTH
+# address=...   for block, unblock, allow and disallow
+# system=true   system services, settings in /etc (add --become)
+# Settings: ~/.config/ipv6-proxy.conf (see ipv6-proxy.conf.example)
+- name: Manage ipv6-proxy
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  roles:
+    # by path: a bare name needs ansible.cfg, which is not read from other directories
+    - role: ../roles/ipv6_proxy  # noqa role-name[path]

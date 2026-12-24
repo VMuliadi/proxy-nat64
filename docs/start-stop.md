@@ -45,7 +45,8 @@ sequenceDiagram
 ## References
 
 - [`systemd.unit`](https://www.freedesktop.org/software/systemd/man/latest/systemd.unit.html): drop-in files in `NAME.service.d/`.
-- [`systemctl`](https://www.freedesktop.org/software/systemd/man/latest/systemctl.html): `daemon-reload`, `import-environment` and `unset-environment`.
+- [`ansible.builtin.systemd_service`](https://docs.ansible.com/ansible/latest/collections/ansible/builtin/systemd_service_module.html): reloading units, and starting, stopping and restarting services.
+- [`systemctl`](https://www.freedesktop.org/software/systemd/man/latest/systemctl.html): `import-environment` and `unset-environment`.
 - [`environment.d`](https://www.freedesktop.org/software/systemd/man/latest/environment.d.html): variables for new login sessions.
 - [curl: proxy environment variables](https://everything.curl.dev/usingcurl/proxies/env.html): `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY`. Each program decides whether it follows them.
 - [Ansible playbooks](https://docs.ansible.com/ansible/latest/playbook_guide/playbooks_intro.html).

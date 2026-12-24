@@ -22,7 +22,7 @@ If the last command prints `000`, IPv6 does not work and the proxy cannot help.
 Run from the root of this repository:
 
 ```bash
-ansible-playbook ansible/ipv6-proxy.yml -e cmd=install
+ansible-playbook playbooks/ipv6-proxy.yml -e cmd=install
 ```
 
 This copies the proxy to `~/.local/bin`, its unit to `~/.config/systemd/user`, and creates `~/.config/ipv6-proxy.conf` if there is none. `make install` does the same. Run every playbook command from the root of this repository.
@@ -39,9 +39,9 @@ See [Configuration](README.md#configuration) for all settings.
 ### Blocking a client
 
 ```bash
-ansible-playbook ansible/ipv6-proxy.yml -e cmd=block -e address=192.168.1.50     # one address, or a network such as 192.168.1.0/24
-ansible-playbook ansible/ipv6-proxy.yml -e cmd=unblock -e address=192.168.1.50
-ansible-playbook ansible/ipv6-proxy.yml -e cmd=clients
+ansible-playbook playbooks/ipv6-proxy.yml -e cmd=block -e address=192.168.1.50     # one address, or a network such as 192.168.1.0/24
+ansible-playbook playbooks/ipv6-proxy.yml -e cmd=unblock -e address=192.168.1.50
+ansible-playbook playbooks/ipv6-proxy.yml -e cmd=clients
 ```
 
 The change applies at once. See [README](README.md#client-lists).
@@ -51,7 +51,7 @@ The change applies at once. See [README](README.md#client-lists).
 The proxy listens on the local host only. To let other machines use it, set a [password](README.md#password), then:
 
 ```bash
-ansible-playbook ansible/ipv6-proxy.yml -e cmd=lan-on
+ansible-playbook playbooks/ipv6-proxy.yml -e cmd=lan-on
 ```
 
 Without `PROXY_AUTH` this refuses. To let every client in `ALLOWED_CLIENTS` in without a password, add `-e no_auth=true`. Limit `ALLOWED_CLIENTS` to your own networks. If a firewall is active, allow the port from your LAN only. For example, with `ufw`, adjusting the subnet:
@@ -63,12 +63,12 @@ sudo ufw allow from 192.168.1.0/24 to any port 18118 proto tcp
 ## 4. Start
 
 ```bash
-ansible-playbook ansible/ipv6-proxy.yml -e cmd=start
+ansible-playbook playbooks/ipv6-proxy.yml -e cmd=start
 ```
 
 This starts the proxy, sets the proxy variables for new sessions and new user services, and restarts the services in `PROXY_SERVICES`.
 
-To set only the proxy variables, use `ansible-playbook ansible/ipv6-proxy.yml -e cmd=global-on`. It does not touch services.
+To set only the proxy variables, use `ansible-playbook playbooks/ipv6-proxy.yml -e cmd=global-on`. It does not touch services.
 
 Load the variables into a shell that is already open with:
 
@@ -79,7 +79,7 @@ Load the variables into a shell that is already open with:
 ## 5. Verify
 
 ```bash
-ansible-playbook ansible/ipv6-proxy.yml -e cmd=status
+ansible-playbook playbooks/ipv6-proxy.yml -e cmd=status
 curl -x http://127.0.0.1:18118 https://www.google.com/ -o /dev/null -w '%{http_code}\n'
 journalctl --user -u ipv6-connect-proxy.service -n 20
 ```
@@ -99,10 +99,10 @@ For Prometheus, see [README](README.md#prometheus-metrics).
 
 ## When IPv4 returns
 
-The proxy stays on until you turn it off. Check `ansible-playbook ansible/ipv6-proxy.yml -e cmd=status`, and when "check via IPv4" succeeds, run:
+The proxy stays on until you turn it off. Check `ansible-playbook playbooks/ipv6-proxy.yml -e cmd=status`, and when "check via IPv4" succeeds, run:
 
 ```bash
-ansible-playbook ansible/ipv6-proxy.yml -e cmd=stop
+ansible-playbook playbooks/ipv6-proxy.yml -e cmd=stop
 ```
 
 Shells that were already open keep the variables; see [Uninstall](#uninstall) for the `unset` command.
@@ -119,7 +119,7 @@ sudo loginctl enable-linger "$USER"
 
 ```bash
 sudo make install-system
-sudo ansible-playbook ansible/ipv6-proxy.yml -e cmd=start -e system=true
+sudo ansible-playbook playbooks/ipv6-proxy.yml -e cmd=start -e system=true
 ```
 
 Remove with `sudo make uninstall-system`.
@@ -164,7 +164,7 @@ By hand, after copying `ipv6-connect-proxy.py` to `~/.local/bin` and saving the 
 ```bash
 mkdir -p -m700 ~/.local/state/ipv6-proxy
 systemctl --user daemon-reload
-ansible-playbook ansible/ipv6-proxy.yml -e cmd=start
+ansible-playbook playbooks/ipv6-proxy.yml -e cmd=start
 ```
 
 `start` enables and starts the proxy. To run only the proxy, without the playbook: `systemctl --user enable --now ipv6-connect-proxy.service`.
@@ -212,7 +212,7 @@ By hand:
 
 ```bash
 sudo systemctl daemon-reload
-sudo ansible-playbook ansible/ipv6-proxy.yml -e cmd=start -e system=true
+sudo ansible-playbook playbooks/ipv6-proxy.yml -e cmd=start -e system=true
 ```
 
 ### Common commands
@@ -245,7 +245,7 @@ systemctl --user try-restart ipv6-connect-proxy.service
 ## Uninstall
 
 ```bash
-ansible-playbook ansible/ipv6-proxy.yml -e cmd=uninstall
+ansible-playbook playbooks/ipv6-proxy.yml -e cmd=uninstall
 ```
 
 This turns the proxy off and removes the program and unit. Your settings file and log files are kept.
@@ -265,8 +265,8 @@ unset HTTPS_PROXY https_proxy HTTP_PROXY http_proxy NO_PROXY no_proxy NODE_USE_E
 | `403` on an unusual port | The port is not in `ALLOWED_PORTS`. |
 | `503` | A connection limit was reached. |
 | Log says `rejected client` | The client IP is not in `ALLOWED_CLIENTS`. |
-| Log says `blocked client` | The client IP is in `BLOCKED_CLIENTS`. Run `ansible-playbook ansible/ipv6-proxy.yml -e cmd=unblock -e address=ADDRESS`. |
-| `status` shows `log:     no file` | `LOG_FILE` is empty. Set it and run `ansible-playbook ansible/ipv6-proxy.yml -e cmd=start`. |
+| Log says `blocked client` | The client IP is in `BLOCKED_CLIENTS`. Run `ansible-playbook playbooks/ipv6-proxy.yml -e cmd=unblock -e address=ADDRESS`. |
+| `status` shows `log:     no file` | `LOG_FILE` is empty. Set it and run `ansible-playbook playbooks/ipv6-proxy.yml -e cmd=start`. |
 | `403 Forbidden` | The destination is a private or local address. Add it to `NO_PROXY` on the client, or to `ALLOWED_DESTINATIONS`. |
 | `502 Bad Gateway` | No route worked. The log line contains the error. |
 | `cmd=stop` refuses to run | IPv4 is still down. Add `-e force=true` to override. |

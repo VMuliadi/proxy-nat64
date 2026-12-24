@@ -3,7 +3,7 @@
 # In system mode systemd creates /var/log/ipv6-proxy.
 - name: Create the log folder
   ansible.builtin.file:
-    path: "{{ home_dir }}/.local/state/ipv6-proxy"
+    path: "{{ ipv6_proxy_home_dir }}/.local/state/ipv6-proxy"
     state: directory
     mode: "0700"
-  when: not system_mode
+  when: not ipv6_proxy_system_mode

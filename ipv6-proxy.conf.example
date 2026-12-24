@@ -1,7 +1,7 @@
 # ipv6-proxy settings. Copy to ~/.config/ipv6-proxy.conf.
 # Use NAME=value or NAME="value with spaces". The file is never executed:
 # no variables, command substitution or trailing comments.
-# Check it with: ansible-playbook ansible/ipv6-proxy.yml -e cmd=check-config
+# Check it with: ansible-playbook playbooks/ipv6-proxy.yml -e cmd=check-config
 # Every setting is optional. Commented lines show the defaults.
 
 # --- Proxy ---

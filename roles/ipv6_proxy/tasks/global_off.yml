@@ -1,0 +1,21 @@
+---
+- name: Remove the environment files
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop: ["{{ ipv6_proxy_environment_d }}", "{{ ipv6_proxy_shell_env }}"]
+
+- name: Reload the systemd manager
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+    scope: "{{ ipv6_proxy_scope }}"
+
+- name: Remove the variables from the systemd manager
+  ansible.builtin.command:
+    argv: "{{ ipv6_proxy_systemctl + ['unset-environment'] + ipv6_proxy_var_names }}"
+  environment: "{{ ipv6_proxy_systemctl_env }}"
+  changed_when: true
+
+- name: Say what is left
+  ansible.builtin.debug:
+    msg: "global proxy off (existing shells: unset {{ ipv6_proxy_var_names | join(' ') }})"

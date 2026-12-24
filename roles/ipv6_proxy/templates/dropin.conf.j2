@@ -1,0 +1,12 @@
+# TEMPORARY: IPv4 WAN outage. Managed by ipv6-proxy (action=off removes it).
+[Unit]
+Wants={{ ipv6_proxy_unit }}
+After={{ ipv6_proxy_unit }}
+
+[Service]
+{% for name, value in ipv6_proxy_env.items() %}
+Environment="{{ name }}={{ value | replace('%', '%%') }}"
+{% endfor %}
+{% for name in ipv6_proxy_service_vars %}
+Environment="{{ name }}={{ ipv6_proxy_url | replace('%', '%%') }}"
+{% endfor %}

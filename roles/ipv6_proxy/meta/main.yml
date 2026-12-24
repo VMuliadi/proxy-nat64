@@ -1,0 +1,11 @@
+---
+galaxy_info:
+  author: vmuliadi
+  description: Local IPv6-first proxy for when the IPv4 WAN is down
+  license: MIT
+  min_ansible_version: "2.16"
+  platforms:
+    - name: GenericLinux
+      versions:
+        - all
+dependencies: []

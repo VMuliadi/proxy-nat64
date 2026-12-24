@@ -1,0 +1,21 @@
+---
+- name: Look for the old watch timer
+  ansible.builtin.stat:
+    path: "{{ ipv6_proxy_unit_dir }}/ipv6-proxy-watch.timer"
+  register: ipv6_proxy_old_timer
+
+- name: Stop the old watch timer
+  ansible.builtin.systemd_service:
+    name: ipv6-proxy-watch.timer
+    enabled: false
+    state: stopped
+    scope: "{{ ipv6_proxy_scope }}"
+  when: ipv6_proxy_old_timer.stat.exists and not ipv6_proxy_root_dir
+  no_log: true    # the result holds the unit's Environment=
+  failed_when: false
+
+- name: Remove files of earlier versions
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop: "{{ ipv6_proxy_old_files }}"

@@ -1,0 +1,24 @@
+---
+- name: Create the log folder
+  ansible.builtin.include_tasks: log_folder.yml
+
+- name: Enable and start the proxy
+  ansible.builtin.systemd_service:
+    name: "{{ ipv6_proxy_unit }}"
+    enabled: true
+    state: started
+    scope: "{{ ipv6_proxy_scope }}"
+  no_log: true    # the result holds the unit's Environment=
+  register: ipv6_proxy_start
+  ignore_errors: true    # reported by the next task, without the result
+
+- name: Stop if the proxy did not start
+  ansible.builtin.fail:
+    msg: "could not start {{ ipv6_proxy_unit }}\n{{ ipv6_proxy_unit_hint }}"
+  when: ipv6_proxy_start is defined and ipv6_proxy_start is failed
+
+- name: Build the proxy variables
+  ansible.builtin.include_tasks: proxy_env.yml
+
+- name: Set the global proxy
+  ansible.builtin.include_tasks: write_global.yml

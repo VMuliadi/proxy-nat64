@@ -1,0 +1,10 @@
+---
+- name: Read both lists
+  ansible.builtin.command:
+    argv: "{{ ipv6_proxy_cli + ['--show-lists'] }}"
+  register: ipv6_proxy_lists
+  changed_when: false
+
+- name: Show both lists
+  ansible.builtin.debug:
+    msg: "{{ ipv6_proxy_lists.stdout_lines }}"

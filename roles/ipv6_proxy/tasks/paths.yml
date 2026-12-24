@@ -1,0 +1,10 @@
+---
+- name: Choose the folders for the programs
+  ansible.builtin.set_fact:
+    ipv6_proxy_bin_dir: "{{ (ipv6_proxy_root_dir + '/usr/local/bin') if ipv6_proxy_system_mode else ipv6_proxy_home_dir + '/.local/bin' }}"
+    ipv6_proxy_unit_source: "{{ role_path }}/../../systemd/{{ 'system/' if ipv6_proxy_system_mode else '' }}{{ ipv6_proxy_unit }}"
+    # Shipped up to internal version 0.7.0. Removed on install and uninstall.
+    ipv6_proxy_old_files:
+      - "{{ (ipv6_proxy_root_dir + '/usr/local/bin') if ipv6_proxy_system_mode else ipv6_proxy_home_dir + '/.local/bin' }}/ipv6-proxy"
+      - "{{ ipv6_proxy_unit_dir }}/ipv6-proxy-watch.service"
+      - "{{ ipv6_proxy_unit_dir }}/ipv6-proxy-watch.timer"

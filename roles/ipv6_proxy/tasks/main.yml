@@ -1,0 +1,87 @@
+---
+- name: Check the Ansible version
+  ansible.builtin.assert:
+    that: ansible_version.full is version('2.16', '>=')
+    fail_msg: "needs ansible-core 2.16 or later, this is {{ ansible_version.full }}"
+    quiet: true
+
+- name: Check the root folder
+  ansible.builtin.assert:
+    that:
+      - ipv6_proxy_system_mode
+      - ipv6_proxy_root_dir is abs
+      - ipv6_proxy_root_dir | realpath != '/'
+    fail_msg: "proxy_root: needs system=true and an absolute path other than /"
+    quiet: true
+  when: ipv6_proxy_root_dir | length > 0
+
+- name: Check the command
+  ansible.builtin.assert:
+    that: >-
+      ipv6_proxy_action in ['install', 'uninstall', 'on', 'off', 'global-on', 'global-off', 'lan-on', 'lan-off', 'status',
+      'block', 'unblock', 'allow', 'disallow', 'clients', 'check-config']
+    fail_msg: "unknown command: {{ ipv6_proxy_action }}"
+    quiet: true
+
+- name: Require root for system mode
+  when: ipv6_proxy_system_mode and not ipv6_proxy_root_dir
+  block:
+    - name: Read the user id
+      ansible.builtin.command: id -u
+      register: ipv6_proxy_uid
+      changed_when: false
+    - name: Stop unless root
+      ansible.builtin.assert:
+        that: ipv6_proxy_uid.stdout == '0'
+        fail_msg: system=true must be run as root (add --become)
+        quiet: true
+
+- name: Read the settings
+  ansible.builtin.include_tasks: settings.yml
+
+- name: Validate the settings
+  ansible.builtin.include_tasks: check_config.yml
+  when: ipv6_proxy_action in ['on', 'global-on', 'lan-on', 'check-config', 'block', 'unblock', 'allow', 'disallow']
+
+- name: Check the monitoring choice
+  ansible.builtin.assert:
+    that:
+      - ipv6_proxy_action in ['install', 'on']
+      - monitoring | string | lower in ['true', 'false', 'yes', 'no', '1', '0']
+    fail_msg: monitoring=true or false, with install or start only
+    quiet: true
+  when: monitoring is defined
+
+# before 'start', so the restart picks it up
+- name: Set monitoring
+  when: monitoring is defined and ipv6_proxy_action == 'on'
+  block:
+    - name: Write the monitoring choice
+      ansible.builtin.include_tasks: monitoring.yml
+    - name: Read the settings again
+      ansible.builtin.include_tasks: settings.yml
+
+- name: Run the command
+  ansible.builtin.include_tasks: "{{ ipv6_proxy_action_files[ipv6_proxy_action] }}.yml"
+  when: ipv6_proxy_action != 'check-config'
+  vars:
+    ipv6_proxy_action_files:
+      install: install
+      uninstall: uninstall
+      "on": "on"
+      "off": "off"
+      global-on: global_on
+      global-off: global_off
+      lan-on: lan
+      lan-off: lan
+      status: status
+      block: lists
+      unblock: lists
+      allow: lists
+      disallow: lists
+      clients: clients
+
+# after 'install', which creates the settings file
+- name: Write the monitoring choice after install
+  ansible.builtin.include_tasks: monitoring.yml
+  when: monitoring is defined and ipv6_proxy_action == 'install'

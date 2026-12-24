@@ -1,0 +1,51 @@
+---
+- name: Choose the folders
+  ansible.builtin.include_tasks: paths.yml
+
+- name: Create the program, unit and settings folders
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    mode: "0755"
+  loop: "{{ [ipv6_proxy_bin_dir, ipv6_proxy_unit_dir] + ([ipv6_proxy_conf_dir] if ipv6_proxy_system_mode else []) }}"
+
+- name: Create the settings folder
+  ansible.builtin.file:
+    path: "{{ ipv6_proxy_conf_dir }}"
+    state: directory
+    mode: "0700"
+  when: not ipv6_proxy_system_mode and ipv6_proxy_conf_dir is not directory
+
+- name: Install the proxy
+  ansible.builtin.copy:
+    src: "{{ ipv6_proxy_bin }}"
+    dest: "{{ ipv6_proxy_bin_dir }}/ipv6-connect-proxy.py"
+    mode: "0755"
+
+- name: Install the unit
+  ansible.builtin.copy:
+    src: "{{ ipv6_proxy_unit_source }}"
+    dest: "{{ ipv6_proxy_unit_dir }}/{{ ipv6_proxy_unit }}"
+    mode: "0644"
+  changed_when: true    # reload even if unchanged, as after a failed earlier run
+  notify: Reload units
+
+- name: Create the settings file, unless there is one
+  ansible.builtin.copy:
+    src: "{{ role_path }}/../../ipv6-proxy.conf.example"
+    dest: "{{ ipv6_proxy_config_file }}"
+    mode: "0600"
+    force: false
+
+- name: Create the log folder
+  ansible.builtin.include_tasks: log_folder.yml
+
+- name: Remove earlier versions
+  ansible.builtin.include_tasks: remove_old.yml
+
+- name: Reload units now
+  ansible.builtin.meta: flush_handlers
+
+- name: Say what to do next
+  ansible.builtin.debug:
+    msg: "installed; settings: {{ ipv6_proxy_config_file }}; start with -e cmd=start"

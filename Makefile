@@ -1,5 +1,5 @@
 # Shortcuts. install and uninstall run the playbook: see INSTALL.md.
-PLAYBOOK = ansible-playbook ansible/ipv6-proxy.yml
+PLAYBOOK = ansible-playbook playbooks/ipv6-proxy.yml
 SYSTEM = -e system=true $(if $(DESTDIR),-e proxy_root=$(DESTDIR))
 PY_FILES = ipv6-connect-proxy.py tests
 
@@ -29,4 +29,4 @@ test-playbook:
 
 lint:
 	ruff check $(PY_FILES)
-	ansible-lint ansible
+	ansible-lint roles playbooks ansible

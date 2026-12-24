@@ -1,0 +1,93 @@
+---
+- name: Read the proxy URL
+  ansible.builtin.include_tasks: proxy_url.yml
+
+- name: Find routed services
+  ansible.builtin.include_tasks: routed.yml
+
+- name: Ask systemd about the proxy
+  ansible.builtin.command:
+    argv: "{{ ipv6_proxy_systemctl + ['show', '-p', 'ActiveState', '-p', 'UnitFileState', ipv6_proxy_unit] }}"
+  environment: "{{ ipv6_proxy_systemctl_env }}"
+  register: ipv6_proxy_unit_state
+  changed_when: false
+  failed_when: false
+
+- name: Look for the listener
+  ansible.builtin.command:
+    argv: [ss, -Hltn, "sport = :{{ ipv6_proxy_port }}"]
+  register: ipv6_proxy_listener
+  changed_when: false
+  failed_when: false
+
+- name: Ask the proxy for its health
+  ansible.builtin.uri:
+    url: "http://{{ ipv6_proxy_host }}:{{ ipv6_proxy_port }}/health"
+    headers: "{{ {'Proxy-Authorization': ipv6_proxy_auth_header} if ipv6_proxy_auth_header else {} }}"
+    use_proxy: false
+    return_content: true
+    timeout: 5
+  register: ipv6_proxy_health
+  failed_when: false
+  no_log: true
+
+- name: Look at the environment file
+  ansible.builtin.stat:
+    path: "{{ ipv6_proxy_environment_d }}"
+  register: ipv6_proxy_global_file
+
+- name: Ask systemd about the services
+  ansible.builtin.command:
+    argv: "{{ ipv6_proxy_systemctl + ['is-active'] + ipv6_proxy_all_services }}"
+  environment: "{{ ipv6_proxy_systemctl_env }}"
+  register: ipv6_proxy_service_state
+  changed_when: false
+  failed_when: false
+  when: ipv6_proxy_all_services | length > 0
+
+- name: Test IPv4 and IPv6 directly
+  ansible.builtin.command:
+    argv: [curl, --noproxy, "*", "{{ item }}", -sS, --connect-timeout, "5", -m, "15", -o, /dev/null,
+           -w, "%{http_code}", "{{ ipv6_proxy_check_url }}"]
+  loop: ["-4", "-6"]
+  register: ipv6_proxy_direct
+  changed_when: false
+  failed_when: false
+
+# The proxy URL goes in on stdin, so a password never appears in the process list.
+# No --connect-timeout: it would include the time the proxy needs to reach the site.
+- name: Test through the proxy
+  ansible.builtin.command:
+    argv: [curl, --noproxy, "", -K, "-", -sS, -m, "15", -o, /dev/null, -w, "%{http_code}", "{{ item }}"]
+    stdin: 'proxy = "{{ ipv6_proxy_url }}"'
+  loop: ["{{ ipv6_proxy_check_url }}", "{{ ipv6_proxy_check_url_v4only }}"]
+  register: ipv6_proxy_proxied
+  changed_when: false
+  failed_when: false
+  no_log: true
+
+- name: Show the status
+  ansible.builtin.debug:
+    msg: "{{ ipv6_proxy_head_lines + ipv6_proxy_service_lines + ipv6_proxy_check_lines }}"
+  vars:
+    ipv6_proxy_head_lines:
+      - "config:  {{ ipv6_proxy_config_file }} ({{ 'present' if ipv6_proxy_config_file is file else 'absent, using defaults' }})"
+      - >-
+        proxy:   {{ ipv6_proxy_unit_state.stdout | regex_search('(?m)(?<=^ActiveState=).+$') | default('unknown', true) }},
+        {{ ipv6_proxy_unit_state.stdout | regex_search('(?m)(?<=^UnitFileState=).+$') | default('not installed', true) }},
+        bind {{ (ipv6_proxy_listener.stdout_lines | default([]) | first | default('')).split()[3] | default('') }}
+      - "ipv6:    {{ 'also listening for clients on [' + ipv6_proxy_bind6 + ']:' + ipv6_proxy_port if ipv6_proxy_bind6 else 'off' }}"
+      - "health:  {{ ipv6_proxy_health.content | default('no answer', true) }}"
+      - "log:     {{ ipv6_proxy_log_path or 'no file (LOG_FILE is empty or MONITORING=0)' }}"
+      - "auth:    {{ 'on' if ipv6_proxy_auth_on | bool else 'off' }}"
+      - "global:  {{ 'on' if ipv6_proxy_global_file.stat.exists else 'off' }} ({{ ipv6_proxy_environment_d }})"
+    ipv6_proxy_service_lines: >-
+      {% set out = [] %}{% set states = ipv6_proxy_service_state.stdout_lines | default([]) %}
+      {%- for s in ipv6_proxy_all_services %}{% set _ = out.append('service: ' ~ s ~ ' '
+      ~ (states[loop.index0] | default('unknown')) ~ ', '
+      ~ ('uses proxy' if s in ipv6_proxy_routed_services else 'not routed')) %}{% endfor %}{{ out }}
+    ipv6_proxy_check_lines:
+      - "check via IPv4:  {{ ipv6_proxy_direct.results[0].stdout | default('000', true) }}  {{ ipv6_proxy_check_url }}"
+      - "check via IPv6:  {{ ipv6_proxy_direct.results[1].stdout | default('000', true) }}  {{ ipv6_proxy_check_url }}"
+      - "check via proxy: {{ ipv6_proxy_proxied.results[0].stdout | default('000', true) }}  {{ ipv6_proxy_check_url }}"
+      - "IPv4-only site via proxy: {{ ipv6_proxy_proxied.results[1].stdout | default('000', true) }}  {{ ipv6_proxy_check_url_v4only }}"

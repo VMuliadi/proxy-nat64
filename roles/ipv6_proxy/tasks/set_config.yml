@@ -1,0 +1,24 @@
+---
+# Set NAME=value in the settings file, keeping everything else.
+- name: Create the settings folder
+  ansible.builtin.file:
+    path: "{{ ipv6_proxy_conf_dir }}"
+    state: directory
+    mode: "{{ '0755' if ipv6_proxy_system_mode else omit }}"
+
+# lineinfile would create it with umask permissions
+- name: Create the settings file, unless there is one
+  ansible.builtin.copy:
+    dest: "{{ ipv6_proxy_config_file }}"
+    content: ""
+    mode: "0600"
+    force: false
+
+# no diff: it would print the whole file, which may hold a password
+- name: "Write {{ ipv6_proxy_setting_name }}"
+  ansible.builtin.lineinfile:  # noqa risky-file-permissions (keeps the file's own mode)
+    path: "{{ (ipv6_proxy_config_link.stat.lnk_source if ipv6_proxy_config_link.stat.islnk | default(false) else ipv6_proxy_config_file) }}"
+    regexp: "^{{ ipv6_proxy_setting_name }}="
+    line: "{{ ipv6_proxy_setting_name }}={{ ipv6_proxy_setting_value }}"
+    create: false
+  diff: false

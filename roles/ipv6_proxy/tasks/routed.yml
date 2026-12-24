@@ -1,14 +1,14 @@
 ---
 - name: Find services that have our drop-in
   ansible.builtin.find:
-    paths: "{{ unit_dir }}"
+    paths: "{{ ipv6_proxy_unit_dir }}"
     patterns: ipv6-proxy.conf
     recurse: true
     depth: 2
-  register: dropins
+  register: ipv6_proxy_dropins
 
 - name: List the routed services
   ansible.builtin.set_fact:
-    routed_services: >-
-      {{ dropins.files | map(attribute='path') | map('dirname') | map('basename')
+    ipv6_proxy_routed_services: >-
+      {{ ipv6_proxy_dropins.files | map(attribute='path') | map('dirname') | map('basename')
          | select('match', '.*[.]service[.]d$') | map('regex_replace', '[.]d$', '') | list }}

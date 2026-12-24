@@ -6,8 +6,8 @@
 
 - name: Build the proxy variables
   ansible.builtin.set_fact:
-    proxy_env: >-
-      {{ {'HTTPS_PROXY': proxy_url, 'https_proxy': proxy_url, 'HTTP_PROXY': proxy_url,
-          'http_proxy': proxy_url, 'NO_PROXY': no_proxy_list, 'no_proxy': no_proxy_list,
+    ipv6_proxy_env: >-
+      {{ {'HTTPS_PROXY': ipv6_proxy_url, 'https_proxy': ipv6_proxy_url, 'HTTP_PROXY': ipv6_proxy_url,
+          'http_proxy': ipv6_proxy_url, 'NO_PROXY': ipv6_proxy_no_proxy_list, 'no_proxy': ipv6_proxy_no_proxy_list,
           'NODE_USE_ENV_PROXY': '1'} }}
   no_log: true
