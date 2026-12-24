@@ -37,3 +37,9 @@ rm ~/Library/LaunchAgents/local.ipv6-proxy.plist
 ```
 
 Terminal programs ignore the system setting. Set `HTTPS_PROXY` and `HTTP_PROXY` to `http://127.0.0.1:18118` for them.
+
+## References
+
+- [Apple: Creating Launch Daemons and Agents](https://developer.apple.com/library/archive/documentation/MacOSX/Conceptual/BPSystemStartup/Chapters/CreatingLaunchdJobs.html): the `launchd` sample.
+- [Apple: About networksetup](https://support.apple.com/guide/remote-desktop/about-networksetup-apdd0c5a2d5/mac).
+- [curl: proxy environment variables](https://everything.curl.dev/usingcurl/proxies/env.html).
