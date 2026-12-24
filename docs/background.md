@@ -58,4 +58,10 @@ The last step made these changes:
 - The host needs working IPv6 and a DNS resolver it can reach without IPv4.
 - IPv4-only sites depend on a NAT64 gateway. The default gateways are third-party services with no guarantee of speed or availability.
 
-See [architecture.md](architecture.md) for how each part works.
+See the [documentation index](README.md) for how each part works.
+
+## References
+
+- [RFC 6146](https://www.rfc-editor.org/rfc/rfc6146.html), Stateful NAT64: the gateway that forwards IPv6 to IPv4.
+- [RFC 6147](https://www.rfc-editor.org/rfc/rfc6147.html), DNS64: the usual companion of NAT64. The proxy does not need it, because it builds the addresses itself.
+- [Public NAT64 services](https://nat64.net/public-providers) and [level66 NAT64](https://level66.services/services/nat64/): the third-party gateways.

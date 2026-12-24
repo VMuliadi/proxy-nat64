@@ -1,6 +1,6 @@
 # ipv6-proxy
 
-IPv6-first HTTP and SOCKS5 proxy for a Linux host whose IPv4 WAN is down, plus a script that an Ansible playbook that installs it and switches it on and off through systemd units.
+IPv6-first HTTP and SOCKS5 proxy for a Linux host whose IPv4 WAN is down, plus an Ansible playbook that installs it and switches it on and off through systemd units.
 
 Clients that only speak IPv4, or that need IPv4-only sites, connect to the proxy. It dials out over IPv6, falls back to IPv4, and reaches IPv4-only destinations through public NAT64 gateways while IPv4 is down.
 
@@ -18,7 +18,7 @@ Clients that only speak IPv4, or that need IPv4-only sites, connect to the proxy
 
 ## How it works
 
-Details: [architecture](docs/architecture.md), [sequence diagrams](#sequence-diagrams). Why this exists: [background](docs/background.md).
+Details and step-by-step diagrams: [docs](docs/README.md). Why this exists: [background](docs/background.md).
 
 For each request the proxy resolves the host and tries, in order:
 
@@ -29,155 +29,6 @@ For each request the proxy resolves the host and tries, in order:
 `https://` uses `CONNECT` tunnels. Plain `http://` requests are forwarded, one request per connection. SOCKS5 `CONNECT` works on the same port; SOCKS UDP and `BIND` do not.
 
 Each connection logs one line to stdout with the client, target, route, byte counts, duration and result. It can also write a [JSON log file](#log-file) and serve [Prometheus metrics](#prometheus-metrics).
-
-### Sequence diagrams
-
-Step-by-step view of the main situations.
-
-#### 1. HTTPS site with IPv6
-
-```mermaid
-sequenceDiagram
-    autonumber
-    participant C as Client
-    participant P as Proxy
-    participant D as DNS resolver
-    participant S as Site with IPv6
-    C->>P: CONNECT site:443
-    P->>P: Check client IP against ALLOWED_CLIENTS
-    P->>D: Resolve site
-    D-->>P: IPv6 and IPv4 addresses
-    P->>P: Check that the address is allowed
-    P->>S: Connect over IPv6
-    S-->>P: Connected
-    P-->>C: 200 Connection Established
-    C->>S: Encrypted request, passed through unread
-    S-->>C: Encrypted response
-    P->>P: Log route v6, bytes and time
-```
-
-#### 2. IPv4-only site while IPv4 is down
-
-```mermaid
-sequenceDiagram
-    autonumber
-    participant C as Client
-    participant P as Proxy
-    participant G as NAT64 gateway
-    participant S as IPv4-only site
-    C->>P: CONNECT site:443
-    P->>P: Resolve site, only IPv4 addresses found
-    alt IPv4 not yet marked down
-        P--xS: Connect over IPv4, times out after 3 s
-        P->>P: Mark IPv4 down for 60 s
-    else IPv4 marked down
-        P->>P: Skip direct IPv4
-    end
-    P->>P: Combine gateway prefix and IPv4 address
-    P->>G: Connect over IPv6
-    alt Gateway works
-        G->>S: Connect over IPv4
-        S-->>G: Connected
-        G-->>P: Connected
-        P-->>C: 200 Connection Established
-        C->>S: Encrypted request, through proxy and gateway
-        S-->>C: Encrypted response
-    else Every gateway fails
-        P-->>C: 502 Bad Gateway
-    end
-```
-
-#### 3. Plain HTTP request
-
-```mermaid
-sequenceDiagram
-    autonumber
-    participant C as Client
-    participant P as Proxy
-    participant S as Site
-    C->>P: GET http://site/page
-    P->>P: Rewrite to GET /page, remove proxy headers
-    P->>S: Connect by v6, v4 or nat64
-    P->>S: GET /page with Connection: close
-    S-->>P: Response
-    P-->>C: Response
-    P->>P: Close connection and log
-```
-
-#### 4. Refused requests
-
-```mermaid
-sequenceDiagram
-    autonumber
-    participant U as Unknown client
-    participant C as Allowed client
-    participant P as Proxy
-    U->>P: Connect
-    P--xU: Close connection, no response
-    C->>P: CONNECT 192.168.0.1:443
-    P->>P: Destination is private and not in ALLOWED_DESTINATIONS
-    P-->>C: 403 Forbidden
-```
-
-#### 5. Turning the proxy on
-
-```mermaid
-sequenceDiagram
-    autonumber
-    actor U as User
-    participant X as Ansible playbook
-    participant M as systemd user manager
-    participant P as Proxy service
-    participant V as Services in PROXY_SERVICES
-    U->>X: cmd=start
-    X->>X: Read ipv6-proxy.conf
-    X->>X: Write a drop-in for each service
-    X->>M: Reload units
-    X->>M: Enable and restart proxy
-    M->>P: Start
-    X->>M: Set proxy variables for the session
-    X->>M: Restart listed services
-    M->>V: Restart with proxy variables
-    V->>P: Outbound traffic now uses the proxy
-    X-->>U: Result of each restart
-```
-
-#### 6. LAN client with a password
-
-```mermaid
-sequenceDiagram
-    autonumber
-    participant C as LAN client
-    participant P as Proxy
-    participant S as Site
-    C->>P: CONNECT site:443
-    P-->>C: 407, Basic authentication required
-    C->>P: CONNECT site:443 with Proxy-Authorization
-    P->>P: Compare with PROXY_AUTH
-    P->>S: Connect by v6, v4 or nat64
-    P-->>C: 200 Connection Established
-```
-
-#### 7. SOCKS5
-
-```mermaid
-sequenceDiagram
-    autonumber
-    participant C as Client
-    participant P as Proxy
-    participant S as Site
-    C->>P: Version 5, offered methods
-    P-->>C: Chosen method
-    opt Password needed
-        C->>P: User name and password
-        P-->>C: Accepted or refused
-    end
-    C->>P: CONNECT host and port
-    P->>P: Same port and destination rules as HTTP
-    P->>S: Connect by v6, v4 or nat64
-    P-->>C: Success or error code
-    C->>S: Data, passed through unread
-```
 
 ## Requirements
 
