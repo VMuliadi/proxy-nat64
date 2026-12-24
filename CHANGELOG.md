@@ -2,9 +2,15 @@
 
 ## Unreleased
 
+None.
+
+## 0.2.0 (2026-12-24)
+
 - **Changed:** the playbook is now `playbooks/ipv6-proxy.yml`, with the same commands and variables. Its logic is in the role `roles/ipv6_proxy/`.
 - **Deprecated:** `ansible/ipv6-proxy.yml` still works and prints a warning. It will be removed in the next release.
 - Systemd units are reloaded, started, stopped and restarted with `ansible.builtin.systemd_service`. Handlers restart the proxy on `start` and reload it after client list changes; `lan-on` and `lan-off` use `systemctl try-restart`.
+- Fix: units stuck in `reloading` are restarted for real. `systemd_service` only starts a reloading unit, which does nothing; the playbook now follows up with a real `systemctl restart`.
+- Restart failures no longer abort the remaining units: each failure is reported with the unit name and the `journalctl` command to check, while unit environment values stay hidden (`no_log`).
 - Fix: `ipv6-proxy.env` is quoted correctly when a value contains `'`.
 
 ## 0.1.0 (2026-12-23)
